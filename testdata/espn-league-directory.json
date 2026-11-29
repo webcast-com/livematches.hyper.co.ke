@@ -1,17 +1,7 @@
 {
- "at": "2026-11-23T16:19:41.399Z",
+ "at": "2026-11-29T02:49:41.749Z",
  "directory": {
   "rugby": [
-   {
-    "id": "24400",
-    "slug": "17567",
-    "abbreviation": "Nations Championship",
-    "name": "Nations Championship",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 12,
-    "espnName": "Nations Championship"
-   },
    {
     "id": "8005",
     "slug": "270559",
@@ -19,8 +9,38 @@
     "name": "French Top 14",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 7,
+    "events": 13,
     "espnName": "French Top 14"
+   },
+   {
+    "id": "8331",
+    "slug": "270557",
+    "abbreviation": "United Rugby Championship",
+    "name": "United Rugby Championship",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 8,
+    "espnName": "United Rugby Championship"
+   },
+   {
+    "id": "24400",
+    "slug": "17567",
+    "abbreviation": "Nations Championship",
+    "name": "Nations Championship",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 6,
+    "espnName": "Nations Championship"
+   },
+   {
+    "id": "8007",
+    "slug": "267979",
+    "abbreviation": "Prem Rugby",
+    "name": "Prem Rugby",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 4,
+    "espnName": "Gallagher Prem"
    },
    {
     "id": "10659",
@@ -29,7 +49,7 @@
     "name": "International Test Match",
     "isTournament": false,
     "scoreboardOk": true,
-    "events": 2,
+    "events": 1,
     "espnName": "International Test Match"
    },
    {
@@ -133,16 +153,6 @@
     "espnName": "Olympic Women's Rugby Sevens"
    },
    {
-    "id": "8007",
-    "slug": "267979",
-    "abbreviation": "Prem Rugby",
-    "name": "Prem Rugby",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 0,
-    "espnName": "Gallagher Prem"
-   },
-   {
     "id": "8337",
     "slug": "164205",
     "abbreviation": "Rugby World Cup",
@@ -211,16 +221,6 @@
     "scoreboardOk": true,
     "events": 0,
     "espnName": "The Rugby Championship"
-   },
-   {
-    "id": "8331",
-    "slug": "270557",
-    "abbreviation": "United Rugby Championship",
-    "name": "United Rugby Championship",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 0,
-    "espnName": "United Rugby Championship"
    },
    {
     "id": "4001",
