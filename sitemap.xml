@@ -5,7 +5,6 @@
      the crawlable per-league and per-match content lives under /table/, /report/
      and /preview/ below. -->
   <url><loc>https://livematches.hyper.co.ke/</loc><changefreq>always</changefreq><priority>1.0</priority><lastmod>2026-11-28</lastmod></url>
-  <url><loc>https://livematches.hyper.co.ke/index.html</loc><changefreq>always</changefreq><priority>1.0</priority><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://livematches.hyper.co.ke/worldwide.html</loc><changefreq>always</changefreq><priority>0.8</priority><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://livematches.hyper.co.ke/football.html</loc><changefreq>always</changefreq><priority>0.9</priority><lastmod>2026-11-28</lastmod></url>
   <url><loc>https://livematches.hyper.co.ke/nfl.html</loc><changefreq>always</changefreq><priority>0.8</priority><lastmod>2026-11-28</lastmod></url>
@@ -404,4 +403,60 @@
   <url><loc>https://livematches.hyper.co.ke/report/401918308/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-31</lastmod></url>
   <url><loc>https://livematches.hyper.co.ke/preview/401908042/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-23</lastmod></url>
   <url><loc>https://livematches.hyper.co.ke/preview/401918308/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-24</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918307/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-28</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918307/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-21</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908029/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-19</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908028/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-26</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918306/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-26</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908028/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-19</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908036/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-15</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918306/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-19</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908035/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-15</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908027/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-24</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401930515/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604255/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604256/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604257/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604315/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604316/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604317/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-25</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908027/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-17</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401930515/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604255/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604256/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604257/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604315/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604316/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604317/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908026/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-23</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918305/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-24</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604251/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/604311/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401908026/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-16</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918305/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-17</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604247/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-17</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/604311/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-17</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908033/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-22</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908025/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-22</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908032/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-21</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908024/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-20</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918303/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-09</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918304/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-09</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908023/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-19</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908030/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-18</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908031/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-19</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401907994/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-17</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/preview/401918301/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-09</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918300/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-16</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401907993/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-15</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918299/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-16</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401907987/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908005/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918298/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401907992/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908004/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-13</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401908016/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918297/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-14</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401907986/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-12</lastmod></url>
+  <url><loc>https://livematches.hyper.co.ke/report/401918295/</loc><changefreq>weekly</changefreq><priority>0.6</priority><lastmod>2026-10-11</lastmod></url>
 </urlset>
