@@ -67,7 +67,12 @@ const MAX_SUMMARY_FETCHES = 320;  // one summary request per published report
 const NEWS_HOURS = 48;        // Google news sitemaps: last 2 days
 const FETCH_DELAY_MS = 150;   // be polite to the ESPN endpoints
 const FETCH_TIMEOUT_MS = 15000;
-const SITEMAP_SNAPSHOTS = 300;
+/* Safety valve only — retention is pruneSnapshots' job (per-bucket caps). At
+   300 the global slice silently dropped every MLB/WNBA/rugby snapshot that
+   still existed on disk, so the sitemap no longer mirrored what was published.
+   Google allows 50k URLs per sitemap; 5000 is orders of magnitude above what
+   the rolling windows can produce. */
+const SITEMAP_SNAPSHOTS = 5000;
 
 // Soccer cups the site covers that have no table page of their own.
 const SWEEP_EXTRA = ['uefa.champions_qual', 'uefa.europa_qual', 'usa.open', 'conmebol.libertadores'];
@@ -90,8 +95,11 @@ const SPORT_SITEMAP_PAGES = SPORT_PAGES.pages
     .filter((p) => p.slug && p.covered)
     .map((p) => [`${p.slug}.html`, p.sport === 'football' ? '0.9' : '0.8', 'always']);
 
+/* index.html is deliberately absent: it canonicalises to `/`, and a sitemap
+   should only advertise canonical URLs (Google ignores — and Search Console
+   flags — entries whose canonical points elsewhere). */
 const STATIC_PAGES = [
-    ['', '1.0', 'always'], ['index.html', '1.0', 'always'],
+    ['', '1.0', 'always'],
     ...SPORT_SITEMAP_PAGES,
     ['standings.html', '0.9', 'hourly'], ['previews.html', '0.8', 'daily'],
     ['news.html', '0.8', 'hourly'], ['highlights.html', '0.8', 'daily'],

@@ -223,29 +223,107 @@ function hubCardHTML(m, kind) {
         + `</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><a class="hub-link" href="${href}">${link}</a>${hlBtn}</div></div>`;
 }
 
-async function fetchHubBoard(slug) {
-    try {
-        const clean = cleanLeagueSlug(slug);
-        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${clean}/scoreboard?limit=100`);
-        if (!r.ok) return [];
-        const j = await r.json();
-        return (j && Array.isArray(j.events)) ? j.events : [];
-    } catch (e) { return []; }
+/* The hub used to ask ESPN for *today's* scoreboard only (no dates= param),
+   on a single API host, and then cap the answer at 6 reports + 6 big + 24
+   upcoming. Everything the prerenderer publishes reports and previews for —
+   yesterday's finished matches, tomorrow's fixtures, the whole week around
+   today — was therefore invisible here, and a quiet Monday (boards answered,
+   no events) fell straight back to the simulation cards. The window now
+   mirrors the snapshot corpus: HUB_DAYS_BACK days of results and
+   HUB_DAYS_AHEAD days of fixtures, fetched from both ESPN mirrors with a
+   timeout, cached per league+day, and rendered progressively — today first,
+   then widening day by day so the lists grow instead of spinning. One
+   request per league per day: ESPN rejects ?dates=FROM-TO ranges (the same
+   contract the sport hub in app.js honours). */
+const HUB_MIRRORS = ["https://site.web.api.espn.com", "https://site.api.espn.com"];
+const HUB_DAYS_BACK = 3;       // finished matches to list (reports exist for ~7 days)
+const HUB_DAYS_AHEAD = 3;      // upcoming matches to list (soccer preview window)
+const HUB_BOARD_TTL_MS = 10 * 60 * 1000;
+const HUB_CHUNK_SIZE = 8;      // leagues in flight per chunk, like the main sweep
+const HUB_MAX_REPORTS = 18;
+const HUB_MAX_UPCOMING = 36;
+const hubBoardCache = new Map();   // `${slug}|${day}` → { at, events }
+const hubTableCache = new Map();   // slug → { at, rows }
+
+// null = every mirror failed; [] = answered with no events. The difference is
+// what separates "ESPN is down" (simulation fallback) from "quiet day" (an
+// honest empty section that fills as the window widens).
+async function fetchHubBoard(slug, day) {
+    const key = `${slug}|${day}`;
+    const hit = hubBoardCache.get(key);
+    if (hit && Date.now() - hit.at < HUB_BOARD_TTL_MS) return hit.events;
+    const clean = cleanLeagueSlug(slug);
+    for (const host of HUB_MIRRORS) {
+        try {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 9000);
+            const r = await fetch(`${host}/apis/site/v2/sports/soccer/${clean}/scoreboard?dates=${day}&limit=100`, { signal: ctl.signal });
+            clearTimeout(timer);
+            if (!r.ok) continue;
+            const j = await r.json();
+            const events = (j && Array.isArray(j.events)) ? j.events : [];
+            hubBoardCache.set(key, { at: Date.now(), events });
+            return events;
+        } catch (e) { /* next mirror */ }
+    }
+    return null;
 }
 
 async function fetchHubTable(slug) {
     const clean = cleanLeagueSlug(slug);
+    const cached = hubTableCache.get(clean);
+    if (cached && Date.now() - cached.at < HUB_BOARD_TTL_MS) return cached.rows;
     const path = `/apis/v2/sports/soccer/${clean}/standings?region=us&lang=en&contentorigin=espn`;
-    const urls = [`https://site.web.api.espn.com${path}`, `https://site.api.espn.com${path}`];
+    const urls = HUB_MIRRORS.map((host) => host + path);
     for (const u of urls) {
         try {
-            const r = await fetch(u);
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 9000);
+            const r = await fetch(u, { signal: ctl.signal });
+            clearTimeout(timer);
             if (!r.ok) continue;
             const rows = parseHubTable(await r.json());
-            if (rows.length) return rows;
+            if (rows.length) {
+                hubTableCache.set(clean, { at: Date.now(), rows });
+                return rows;
+            }
         } catch (e) { /* next mirror */ }
     }
     return [];
+}
+
+// Today first, then yesterday/tomorrow, then the outer days: the widest
+// interest sits nearest to now, so the lists fill in that order too.
+function hubWindowDays() {
+    const days = [];
+    const now = new Date();
+    const ymdOf = (d) => {
+        const p = (n) => String(n).padStart(2, "0");
+        return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate());
+    };
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    days.push(ymdOf(today));
+    for (let i = 1; i <= Math.max(HUB_DAYS_BACK, HUB_DAYS_AHEAD); i++) {
+        const back = new Date(today); back.setDate(back.getDate() - i);
+        const ahead = new Date(today); ahead.setDate(ahead.getDate() + i);
+        if (i <= HUB_DAYS_BACK) days.push(ymdOf(back));
+        if (i <= HUB_DAYS_AHEAD) days.push(ymdOf(ahead));
+    }
+    return days;
+}
+
+/* One day-batch: every league's board for that day, chunked like the main
+   sweep so a full window never fires 250 requests at once. Returns how many
+   leagues answered (mirrors both failed → not answered). */
+async function fetchDayBoards(day) {
+    const results = new Array(HUB_LEAGUES.length).fill(null);
+    for (let i = 0; i < HUB_LEAGUES.length; i += HUB_CHUNK_SIZE) {
+        const chunk = HUB_LEAGUES.slice(i, i + HUB_CHUNK_SIZE);
+        const got = await Promise.all(chunk.map((L) => fetchHubBoard(L.slug, day)));
+        got.forEach((events, j) => { results[i + j] = events; });
+        if (i + HUB_CHUNK_SIZE < HUB_LEAGUES.length) await new Promise((r) => setTimeout(r, 120));
+    }
+    return results;
 }
 
 async function bootHub() {
@@ -266,39 +344,57 @@ async function bootHub() {
         }
     } catch(e){}
 
+    const err = document.getElementById("hub-error");
+    if (err) err.hidden = true;
+    hubState.upcoming = []; hubState.finished = []; hubState.seen = new Set(); hubState.answered = 0;
+
+    // Standings and today's boards race each other: the table fetch is the
+    // slow half and every day-batch needs it for the ranking.
+    const days = hubWindowDays();
+    const tablesP = Promise.all(HUB_LEAGUES.map((L) => fetchHubTable(L.slug)));
+    const firstBoards = await fetchDayBoards(days[0]);
+    hubState.tables = await tablesP;
+    mergeDayIntoHub(firstBoards);
+    if (hubState.answered) renderHubLists();   // today on screen; the window widens below
+
+    for (const day of days.slice(1)) {
+        const boards = await fetchDayBoards(day);
+        mergeDayIntoHub(boards);
+        if (hubState.answered) renderHubLists();
+    }
+
+    if (!hubState.answered) { showSimHub(); return; }   // ESPN unreachable on every mirror and day
+    renderHubLists();                                    // final trim once the whole window is in
+    wireHubRetry();
+}
+
+/* Hub state shared by the progressive day-batches of one bootHub run. */
+const hubState = { upcoming: [], finished: [], seen: new Set(), answered: 0, tables: null };
+
+function mergeDayIntoHub(boards) {
+    boards.forEach((events, i) => {
+        if (events === null) return;          // both mirrors failed for this league+day
+        hubState.answered++;
+        if (!events.length) return;           // answered with nothing on: a genuine quiet day
+        const got = collectHub(events, HUB_LEAGUES[i], hubState.tables ? hubState.tables[i] : []);
+        // The same event surfaces on two adjacent day-boards around midnight
+        // in the league's timezone — the event id is the dedupe key.
+        got.upcoming.forEach((m) => { if (!hubState.seen.has(m.id)) { hubState.seen.add(m.id); hubState.upcoming.push(m); } });
+        got.finished.forEach((m) => { if (!hubState.seen.has(m.id)) { hubState.seen.add(m.id); hubState.finished.push(m); } });
+    });
+}
+
+function renderHubLists() {
     const bigBox = document.getElementById("hub-big");
     const repBox = document.getElementById("hub-reports");
     const allBox = document.getElementById("hub-all");
-    const err = document.getElementById("hub-error");
-    err.hidden = true;
-    const boards = await Promise.all(HUB_LEAGUES.map((L) => fetchHubBoard(L.slug)));
-    if (!boards.some((b) => b.length)) {
-        const simBig = SIM_HUB_MATCHES.filter((m) => m.big && !m.hs);
-        const simReps = SIM_HUB_MATCHES.filter((m) => m.hs != null);
-        const simAll = SIM_HUB_MATCHES.filter((m) => !m.big && !m.hs);
-        if (simBig.length || simReps.length) {
-            bigBox.innerHTML = simBig.map((m) => hubCardHTML(m, "preview")).join("");
-            repBox.innerHTML = simReps.map((m) => hubCardHTML(m, "report")).join("");
-            allBox.innerHTML = simAll.length ? simAll.map((m) => hubCardHTML(m, "preview")).join("") : `<p class="loading-note">${t("hub.nomore")}</p>`;
-            return;
-        }
-        bigBox.innerHTML = ""; repBox.innerHTML = ""; allBox.innerHTML = "";
-        err.hidden = false;
-        return;
-    }
-    const tables = await Promise.all(HUB_LEAGUES.map((L) => fetchHubTable(L.slug)));
-    let upcoming = [], finished = [];
-    boards.forEach((events, i) => {
-        const got = collectHub(events, HUB_LEAGUES[i], tables[i]);
-        upcoming = upcoming.concat(got.upcoming);
-        finished = finished.concat(got.finished);
-    });
-    const rankedUp = rankUpcoming(upcoming);
+    if (!bigBox || !repBox || !allBox) return;
+    const rankedUp = rankUpcoming(hubState.upcoming);
     const big = pickBigHub(rankedUp, 6);
     big.forEach((m) => { m.big = true; });
     const bigIds = new Set(big.map((m) => m.slug + ":" + m.id));
-    const rest = rankedUp.filter((m) => !bigIds.has(m.slug + ":" + m.id)).slice(0, 24);
-    const reps = rankFinished(finished).slice(0, 6);
+    const rest = rankedUp.filter((m) => !bigIds.has(m.slug + ":" + m.id)).slice(0, HUB_MAX_UPCOMING);
+    const reps = rankFinished(hubState.finished).slice(0, HUB_MAX_REPORTS);
     bigBox.innerHTML = big.length
         ? big.map((m) => hubCardHTML(m, "preview")).join("")
         : `<p class="loading-note">${t("hub.nobig")}</p>`;
@@ -308,6 +404,33 @@ async function bootHub() {
     allBox.innerHTML = rest.length
         ? rest.map((m) => hubCardHTML(m, "preview")).join("")
         : `<p class="loading-note">${t("hub.nomore")}</p>`;
+}
+
+/* ESPN unreachable everywhere: fall back to the simulation cards, or say so
+   plainly when even those have nothing to show. An *answered* but event-less
+   week never lands here — that renders the honest empty-section notes above. */
+function showSimHub() {
+    const bigBox = document.getElementById("hub-big");
+    const repBox = document.getElementById("hub-reports");
+    const allBox = document.getElementById("hub-all");
+    const err = document.getElementById("hub-error");
+    if (!bigBox || !repBox || !allBox) return;
+    const simBig = SIM_HUB_MATCHES.filter((m) => m.big && !m.hs);
+    const simReps = SIM_HUB_MATCHES.filter((m) => m.hs != null);
+    const simAll = SIM_HUB_MATCHES.filter((m) => !m.big && !m.hs);
+    if (simBig.length || simReps.length) {
+        bigBox.innerHTML = simBig.map((m) => hubCardHTML(m, "preview")).join("");
+        repBox.innerHTML = simReps.map((m) => hubCardHTML(m, "report")).join("");
+        allBox.innerHTML = simAll.length ? simAll.map((m) => hubCardHTML(m, "preview")).join("") : `<p class="loading-note">${t("hub.nomore")}</p>`;
+        wireHubRetry();
+        return;
+    }
+    bigBox.innerHTML = ""; repBox.innerHTML = ""; allBox.innerHTML = "";
+    if (err) err.hidden = false;
+    wireHubRetry();
+}
+
+function wireHubRetry() {
     const retry = document.getElementById("hub-retry");
     if (retry && !retry.dataset.wired) { retry.dataset.wired = "1"; retry.addEventListener("click", bootHub); }
 }

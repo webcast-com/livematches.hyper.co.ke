@@ -2928,6 +2928,85 @@ body.nav-open .nav-toggle-bar:nth-child(3) { transform: translateY(-6px) rotate(
     border: 1px solid var(--border-color);
 }
 
+/* In-page highlight player (videoplayer.js) — the modal the highlight cards
+   open instead of redirecting to espn.com / YouTube. */
+.video-modal-card {
+    max-width: 860px;
+    width: 95%;
+    padding: 22px;
+}
+.video-modal-title {
+    margin: 0 34px 10px 0;
+    font-size: 16px;
+    line-height: 1.35;
+}
+.video-modal-frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    margin: 0 0 10px;
+    padding: 0;
+}
+.video-modal-frame iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+.video-modal-loading {
+    color: var(--text-secondary);
+    font-size: 13px;
+    padding: 20px;
+    text-align: center;
+}
+.video-modal-fallback-img {
+    max-width: 100%;
+    max-height: 160px;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+    margin: 16px auto 10px;
+}
+.video-modal-meta {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin: 8px 0 0;
+}
+.video-modal-meta[hidden] { display: none; }
+.video-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+}
+.video-modal-actions:empty { display: none; }
+.video-modal-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: var(--transition-smooth);
+}
+.video-modal-link:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+@media (max-width: 600px) {
+    .video-modal-card { padding: 16px; }
+    .video-modal-title { font-size: 14px; }
+}
+
 .video-player-placeholder {
     aspect-ratio: 16/9;
     position: relative;

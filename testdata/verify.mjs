@@ -400,6 +400,28 @@ check('snapshot pages declare a sport and never hand off to a soccer-only tool',
     }
 });
 
+check('sitemap.xml mirrors exactly the snapshot pages that exist on disk', () => {
+    /* prerender.mjs promises the sitemap mirrors what exists: pruneSnapshots
+       removes pages past their per-bucket cap, so anything left on disk must
+       be advertised — and anything advertised must be on disk. The old global
+       SITEMAP_SNAPSHOTS slice broke the first half (MLB/WNBA/rugby snapshots
+       existed but were silently left out). */
+    const sitemap = readText('../sitemap.xml');
+    const listed = new Set([...sitemap.matchAll(/<loc>https:\/\/livematches\.hyper\.co\.ke\/(report|preview)\/([^<"]+)\/<\/loc>/g)]
+        .map((m) => `${m[1]}/${m[2]}`));
+    const onDisk = new Set();
+    for (const kind of ['report', 'preview']) {
+        const dir = path.join(ROOT, kind);
+        if (!fs.existsSync(dir)) continue;
+        for (const d of fs.readdirSync(dir).filter((x) => fs.existsSync(path.join(dir, x, 'index.html')))) {
+            onDisk.add(`${kind}/${d}`);
+            assert(listed.has(`${kind}/${d}`), `sitemap.xml is missing /${kind}/${d}/ (it exists on disk — list it or prune it)`);
+        }
+    }
+    const ghosts = [...listed].filter((k) => !onDisk.has(k));
+    assert(!ghosts.length, `sitemap.xml advertises snapshots that do not exist: ${ghosts.join(', ')}`);
+});
+
 check('the multi-sport parsers survive the recorded ESPN payloads', () => {
     const base = path.join(ROOT, 'testdata', 'live');
     if (!fs.existsSync(base)) return;   // no fixtures recorded yet
@@ -575,6 +597,29 @@ check('MOCK_HIGHLIGHTS is defined and valid in app.js', () => {
     const appText = readText('../app.js');
     assert(appText.includes('const MOCK_HIGHLIGHTS = ['), 'MOCK_HIGHLIGHTS array missing');
     assert(appText.includes('Arsenal vs Chelsea'), 'MOCK_HIGHLIGHTS content missing');
+});
+
+check('the previews hub window covers the days around today, not just today', () => {
+    /* The hub used to fetch a single undated scoreboard (today only), so every
+       match the prerenderer published a report or preview for outside today
+       was invisible. hubWindowDays() is the contract: today first, then
+       alternating back/ahead so the lists fill by proximity. */
+    const ctx = vm.createContext({ window: {}, console, document: { addEventListener: () => {} } });
+    vm.runInContext(readText('../previews.js') + '; globalThis.__hubWindowDays = hubWindowDays;', ctx);
+    const days = ctx.__hubWindowDays();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const ymd = (d) => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`;
+    const today = new Date();
+    assert(days.length === 7, `expected a 7-day window (3 back + today + 3 ahead), got ${days.length}`);
+    days.forEach((d) => assert(/^\d{8}$/.test(d), `bad day in window: ${d}`));
+    assert(new Set(days).size === days.length, 'window days must be distinct');
+    assert(days[0] === ymd(today), 'the window must open with today');
+    const back = new Date(today); back.setDate(back.getDate() - 1);
+    const ahead = new Date(today); ahead.setDate(ahead.getDate() + 1);
+    assert(days[1] === ymd(back) && days[2] === ymd(ahead), 'yesterday and tomorrow come next (proximity order)');
+    const back3 = new Date(today); back3.setDate(back3.getDate() - 3);
+    const ahead3 = new Date(today); ahead3.setDate(ahead3.getDate() + 3);
+    assert(days.includes(ymd(back3)) && days.includes(ymd(ahead3)), 'the outer days of the window must be covered');
 });
 
 check('matchHighlightUrl builds valid YouTube search links across files', () => {
@@ -893,12 +938,13 @@ function persistSandbox({ stored = {}, controls = [], pathname = '/' } = {}) {
         fetch: async () => ({ ok: false, status: 500, json: async () => ({}) })
     });
     vm.runInContext(readText('../app.js') + `
-        globalThis.__x = { restoreLiveCache, restoreViewState, saveSessionSnapshot, viewState, syncViewControls };
+        globalThis.__x = { restoreLiveCache, restoreViewState, saveSessionSnapshot, viewState, syncViewControls, carryOverSilentLeagues };
         globalThis.__state = {
             set(s) { Object.assign(this, s); },
             apply() { currentSport = this.sport; currentFilter = this.filter; currentLeague = this.league; selectedDate = this.date; leadersCategory = this.leaders; currentStandingLeague = this.standings; this.sortByLeague && (sortByLeague = true); },
             get() { return { sport: currentSport, filter: currentFilter, league: currentLeague, date: selectedDate, leaders: leadersCategory, standings: currentStandingLeague, sortByLeague }; },
             setLive(list) { apiMatches = list; isApiMode = true; },
+            setLiveMeta(view, at) { apiMatchesView = view; apiMatchesAt = at; },
             noLive() { apiMatches = []; isApiMode = false; }
         };`, ctx);
     return { x: ctx.__x, state: ctx.__state, mem };
@@ -963,12 +1009,61 @@ check('the live snapshot is only written while live data is on screen', () => {
     assert(simOnly.mem.get(VIEW_KEY), 'the view should still be saved in simulation mode');
 });
 
+check('a partial sweep keeps the matches of the leagues that did not answer', () => {
+    /* The homepage refresh walks up to 231 leagues; whatever timed out or sat
+       in cooldown used to be dropped from the list the moment the sweep landed
+       ("keeping losing information"). The silent leagues' last-known matches
+       must ride along instead — but only for the same view, and only while the
+       on-screen data is inside the snapshot TTL. */
+    const boot = (prev, view, at) => {
+        const sb = persistSandbox();
+        sb.state.set({ sport: 'all', filter: 'all', league: 'all', date: null, leaders: 'goals', standings: 'EPL' });
+        sb.state.apply();
+        sb.state.setLive(prev);
+        sb.state.setLiveMeta(view, at);
+        return sb;
+    };
+    const eng = liveMatch();                                            // soccer/eng.1
+    const esp = liveMatch({ id: 'api-2', leagueSlug: 'soccer/esp.1', homeTeam: 'Madrid', awayTeam: 'Barca' });
+
+    // eng.1 answered (with an updated score), esp.1 stayed silent.
+    const sb = boot([eng, esp], { sport: 'all', date: null }, Date.now());
+    const fetched = [liveMatch({ id: 'api-1', homeScore: 2 })];
+    const carried = sb.x.carryOverSilentLeagues(fetched, new Set(['soccer/eng.1']), 2, 1);
+    assert(carried === 1 && fetched.length === 2, `the silent league's match should be carried over, got ${carried}`);
+    assert(fetched.some((m) => m.id === 'api-2'), 'the esp.1 match must survive the partial sweep');
+    assert(fetched.filter((m) => m.id === 'api-1').length === 1 && fetched.find((m) => m.id === 'api-1').homeScore === 2,
+        'an answered league is authoritative: its fresh data replaces the old match exactly once');
+
+    // All leagues answered with nothing → a genuine off-day, no leftovers.
+    const offDay = boot([eng, esp], { sport: 'all', date: null }, Date.now());
+    const empty = [];
+    assert(offDay.x.carryOverSilentLeagues(empty, new Set(['soccer/eng.1', 'soccer/esp.1']), 2, 2) === 0 && empty.length === 0,
+        'a full sweep that found nothing must not resurrect the previous list');
+
+    // Another tab's data must never bleed into this view.
+    const otherView = boot([eng, esp], { sport: 'basketball', date: null }, Date.now());
+    const fetched2 = [];
+    assert(otherView.x.carryOverSilentLeagues(fetched2, new Set(), 2, 0) === 0 && fetched2.length === 0,
+        'a view switch replaces the list wholesale — no carry-over across tabs');
+
+    // Data older than the TTL is not worth pinning into today's feed.
+    const stale = boot([eng, esp], { sport: 'all', date: null }, Date.now() - 4 * 60 * 60 * 1000);
+    const fetched3 = [];
+    assert(stale.x.carryOverSilentLeagues(fetched3, new Set(), 2, 0) === 0 && fetched3.length === 0,
+        'stale on-screen data (past the snapshot TTL) must not be carried over');
+});
+
 check('the saved view round-trips, and unknown values are ignored rather than restored', () => {
     // The sport comes from the address (/football/ is the Football tab), the rest
-    // from storage — so the round trip is exercised on the football page.
+    // from storage — so the round trip is exercised on the football page. The date
+    // is a near-future day: past days deliberately do not survive a reload (they
+    // would pin the homepage to yesterday while today's live feed "disappears").
+    const ymdOf = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const fixtureDay = ymdOf(new Date(Date.now() + 2 * 86400000));
     const controls = ['data-sport="football"', 'data-filter="live"', 'data-league-id="EPL"', 'data-standing-league="LaLiga"'];
     const sb = persistSandbox({ controls, pathname: '/football/' });
-    sb.state.set({ sport: 'football', filter: 'live', league: 'EPL', date: '20260101', leaders: 'assists', standings: 'LaLiga', sortByLeague: true });
+    sb.state.set({ sport: 'football', filter: 'live', league: 'EPL', date: fixtureDay, leaders: 'assists', standings: 'LaLiga', sortByLeague: true });
     sb.state.apply();
     sb.x.saveSessionSnapshot();
 
@@ -977,23 +1072,44 @@ check('the saved view round-trips, and unknown values are ignored rather than re
     sb.x.restoreViewState();
     const back = sb.state.get();
     assert(back.sport === 'football' && back.filter === 'live' && back.league === 'EPL', `view did not round-trip: ${JSON.stringify(back)}`);
-    assert(back.date === '20260101' && back.leaders === 'assists' && back.standings === 'LaLiga', `view did not round-trip: ${JSON.stringify(back)}`);
+    assert(back.date === fixtureDay && back.leaders === 'assists' && back.standings === 'LaLiga', `view did not round-trip: ${JSON.stringify(back)}`);
 
     // A snapshot referring to controls this page does not have must not be applied,
     // or the UI would sit in a state with nothing selected.
-    const bare = persistSandbox({ stored: { [VIEW_KEY]: JSON.stringify({ at: Date.now(), sport: 'f1', filter: 'ht', league: 'ZZZ', date: '20260101', leaders: 'assists', standings: 'ZZZ' }) } });
+    const bare = persistSandbox({ stored: { [VIEW_KEY]: JSON.stringify({ at: Date.now(), sport: 'f1', filter: 'ht', league: 'ZZZ', date: fixtureDay, leaders: 'assists', standings: 'ZZZ' }) } });
     bare.state.set({ sport: 'all', filter: 'all', league: 'all', date: null, leaders: 'goals', standings: 'EPL' });
     bare.state.apply();
     bare.x.restoreViewState();
     const kept = bare.state.get();
     assert(kept.sport === 'all' && kept.filter === 'all' && kept.league === 'all', `unknown controls were applied: ${JSON.stringify(kept)}`);
-    assert(kept.date === '20260101' && kept.leaders === 'assists', `control-independent values should still restore: ${JSON.stringify(kept)}`);
+    assert(kept.date === fixtureDay && kept.leaders === 'assists', `control-independent values should still restore: ${JSON.stringify(kept)}`);
+});
+
+check('a stale or out-of-range saved date never pins the homepage to the past', () => {
+    /* The date strip spans a few days around today. A saved date that is behind
+       today (or beyond the strip) used to come back on boot, so the homepage
+       reopened on an old fixture list and today's matches were nowhere to see.
+       Only today-or-future days inside the strip's range may restore. */
+    const ymdOf = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const boot = (date) => {
+        const sb = persistSandbox({ controls: ['data-sport="all"'], pathname: '/', stored: { [VIEW_KEY]: JSON.stringify({ at: Date.now(), sport: 'all', filter: 'all', league: 'all', date, leaders: 'goals', standings: 'EPL' }) } });
+        sb.state.set({ sport: 'all', filter: 'all', league: 'all', date: null, leaders: 'goals', standings: 'EPL' });
+        sb.state.apply();
+        sb.x.restoreViewState();
+        return sb.state.get().date;
+    };
+    assert(boot(ymdOf(new Date(Date.now() - 2 * 86400000))) === null, 'a past day must fall back to the live (today) feed');
+    assert(boot(ymdOf(new Date(Date.now() + 30 * 86400000))) === null, 'a day beyond the date strip must not restore');
+    const soon = ymdOf(new Date(Date.now() + 2 * 86400000));
+    assert(boot(soon) === soon, 'a near-future day inside the strip should still restore');
 });
 
 check('the address decides the sport: sport pages open their tab, a saved league never leaks across sports', () => {
     const controls = ['data-sport="all"', 'data-sport="football"', 'data-sport="basketball"', 'data-sport="nfl"', 'data-sport="icehockey"', 'data-sport="f1"',
         'data-filter="live"', 'data-league-id="EPL"'];
-    const saved = { at: Date.now(), sport: 'football', filter: 'live', league: 'EPL', date: '20260101', leaders: 'goals', standings: 'EPL' };
+    const ymdOf = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    const fixtureDay = ymdOf(new Date(Date.now() + 2 * 86400000));
+    const saved = { at: Date.now(), sport: 'football', filter: 'live', league: 'EPL', date: fixtureDay, leaders: 'goals', standings: 'EPL' };
     const boot = (pathname, view) => {
         const sb = persistSandbox({ controls, pathname, stored: { [VIEW_KEY]: JSON.stringify(view) } });
         sb.state.set({ sport: 'all', filter: 'all', league: 'all', date: null, leaders: 'goals', standings: 'EPL' });
@@ -1012,7 +1128,7 @@ check('the address decides the sport: sport pages open their tab, a saved league
         assert(got.sport === want, `${pathname} should open the "${want}" tab, got "${got.sport}"`);
         if (want !== 'football') assert(got.league === 'all', `${pathname}: a league saved on the football view must not filter the ${want} view`);
         else assert(got.league === 'EPL', `${pathname}: the league saved for this same sport should come back`);
-        assert(got.filter === 'live' && got.date === '20260101', `${pathname}: sport-independent view settings should still restore`);
+        assert(got.filter === 'live' && got.date === fixtureDay, `${pathname}: sport-independent view settings should still restore`);
     }
 });
 
@@ -1115,7 +1231,8 @@ check('every <a href> and <button> has a programmatic name (agent accessibility 
     for (const f of ROOT_PAGES) scan(readText('../' + f).replace(/<script[\s\S]*?<\/script>/g, ''), f);
     for (const j of ['app.js', 'match.js', 'preview.js', 'previews.js', 'predictions.js',
                      'report.js', 'standings.js', 'story.js', 'transfers.js', 'news.js',
-                     'highlights.js', 'share.js', 'shop.js', 'pwa.js', 'seo.js', 'i18n.js']) {
+                     'highlights.js', 'share.js', 'shop.js', 'pwa.js', 'seo.js', 'i18n.js',
+                     'videoplayer.js']) {
         scan(readText('../' + j), j);
     }
 });
@@ -1222,6 +1339,50 @@ check('service worker precaches sport-pages.js and every page that loads it', ()
     const html = readText('../index.html');
     assert(/<script src="sport-pages\.js" defer><\/script>/.test(html), 'index.html must load sport-pages.js (deferred) before app.js');
     assert(html.indexOf('sport-pages.js') < html.indexOf('src="app.js"'), 'sport-pages.js must load before app.js');
+});
+
+check('the in-page highlight player is precached and loaded by both highlight surfaces', () => {
+    assert(readText('../sw.js').includes("'videoplayer.js'"), 'sw.js PRECACHE is missing videoplayer.js (installed app would lose in-page playback offline)');
+    const home = readText('../index.html');
+    assert(/<script src="videoplayer\.js" defer><\/script>/.test(home), 'index.html must load videoplayer.js (deferred)');
+    assert(home.indexOf('videoplayer.js') < home.indexOf('src="app.js"'), 'videoplayer.js must load before app.js wires the highlight cards');
+    assert(/<script src="videoplayer\.js" defer><\/script>/.test(readText('../highlights.html')), 'highlights.html must load videoplayer.js (deferred)');
+});
+
+check('the in-page player finds embeddable clips and refuses search pages', () => {
+    /* videoplayer.js is pure parsing until open() is called, so it evaluates
+       in a bare sandbox: no DOM, no i18n — exactly the hostile-empty case. */
+    const ctx = vm.createContext({ window: {}, console, URL });
+    vm.runInContext(readText('../videoplayer.js'), ctx);
+    const VP = ctx.window.VideoPlayer;
+    assert(VP && typeof VP.open === 'function' && typeof VP.sourcesOf === 'function', 'window.VideoPlayer did not build');
+
+    // Every address shape ESPN and the old hub code produce.
+    assert(VP.youTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ') === 'dQw4w9WgXcQ', 'watch URL');
+    assert(VP.youTubeId('https://youtu.be/dQw4w9WgXcQ') === 'dQw4w9WgXcQ', 'short URL');
+    assert(VP.youTubeId('https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1') === 'dQw4w9WgXcQ', 'embed URL');
+    assert(VP.youTubeId('https://m.youtube.com/shorts/dQw4w9WgXcQ') === 'dQw4w9WgXcQ', 'shorts URL');
+    assert(VP.youTubeId('https://www.youtube.com/results?search_query=Arsenal+vs+Chelsea+highlights') === null,
+        'a YouTube SEARCH page has no single clip and must never count as embeddable');
+    assert(VP.youTubeId('https://www.espn.com/soccer/story/_/id/12345678') === null, 'an ESPN article is not a YouTube id');
+    assert(VP.youTubeId('javascript:alert(1)//youtube.com/watch?v=x') === null, 'non-http schemes are refused');
+
+    assert(VP.espnClipId('https://www.espn.com/video/clip/story/some-headline/_/id/44123456') === '44123456', 'espn clip path');
+    assert(VP.espnClipId('https://www.espn.com/core/video/iframe?id=44123456') === '44123456', 'espn iframe URL');
+    assert(VP.espnClipId('https://www.espn.com/soccer/story/_/id/12345678') === null, 'an ARTICLE id is not a clip id');
+    assert(VP.espnClipId('https://evil.example.com/?id=44123456') === null, 'only espn.com hosts yield clip ids');
+
+    // The shape the ESPN news payload actually carries: the syndicated YouTube
+    // upload in links.source, the ESPN page in links.web.
+    const src = VP.sourcesOf({
+        link: 'https://www.espn.com/video/clip/story/highlights/_/id/44123456',
+        raw: { videos: [{ thumbnail: 'https://a.espncdn.com/photo.jpg', links: { source: { href: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, web: { href: 'https://www.espn.com/video/clip/story/highlights/_/id/44123456' } } }] }
+    });
+    assert(src.youtubeId === 'dQw4w9WgXcQ', `the syndicated YouTube source should win, got ${JSON.stringify(src)}`);
+    assert(src.thumbnail === 'https://a.espncdn.com/photo.jpg', 'the clip thumbnail should ride along');
+    assert(VP.sourcesOf({ link: 'https://www.youtube.com/results?search_query=Man+City+highlights' }).youtubeId === null,
+        'the simulation mocks (search links) stay non-embeddable: they keep opening in a new tab');
+    assert(VP.sourcesOf(null).youtubeId === null && VP.sourcesOf({}).youtubeId === null, 'junk items parse to nothing');
 });
 
 /* ------------------------------------------------------- sport news + hub */

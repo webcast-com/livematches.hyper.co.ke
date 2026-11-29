@@ -637,7 +637,19 @@ function restoreViewState() {
     if (sameSport && (saved.league === "all" || (typeof saved.league === "string" && hasControl(`.league-row[data-league-id="${saved.league}"]`)))) currentLeague = saved.league;
     if (saved.leaders === "goals" || saved.leaders === "assists") leadersCategory = saved.leaders;
     if (typeof saved.standings === "string" && hasControl(`.standings-tab[data-standing-league="${saved.standings}"]`)) currentStandingLeague = saved.standings;
-    if (typeof saved.date === "string" && /^\d{8}$/.test(saved.date)) selectedDate = saved.date;
+    // Only today-or-future days inside the strip's range come back. A past day
+    // saved yesterday used to pin the homepage to that old fixture list on
+    // reload — today's live feed "disappeared" — and a day the strip no longer
+    // shows left the date control with nothing active to render.
+    if (typeof saved.date === "string" && /^\d{8}$/.test(saved.date)) {
+        try {
+            const nowD = new Date();
+            const todayYMD = toYYYYMMDD(nowD);
+            const maxYMD = toYYYYMMDD(new Date(nowD.getFullYear(), nowD.getMonth(),
+                nowD.getDate() + DATE_STRIP_OFFSETS[DATE_STRIP_OFFSETS.length - 1]));
+            if (saved.date >= todayYMD && saved.date <= maxYMD) selectedDate = saved.date;
+        } catch (e) { /* helpers unavailable — stay on the default (today) feed */ }
+    }
     sortByLeague = !!saved.sortByLeague;
     if (typeof saved.spotlight === "string" && saved.spotlight.length < 100) spotlightMatchId = saved.spotlight;
 }
@@ -681,6 +693,37 @@ function restoreLiveCache() {
     return { at, matches };
 }
 
+/* A sweep is only a full picture of the day when every league answered.
+   Leagues that timed out, sat in transport cooldown, or were never reached
+   because the watchdog cut the sweep short used to vanish wholesale the moment
+   `apiMatches = fetched` landed — the homepage "lost" their matches until some
+   later sweep happened to fetch them again. This pushes the previous matches
+   of every league the sweep did NOT hear from into `fetched` and returns how
+   many were kept, so the caller can be honest about it in the UI. Leagues that
+   did answer stay authoritative: a match they no longer list is genuinely
+   gone. Same view only (another tab's or day's data must never bleed in), and
+   only inside the snapshot TTL — a page left open for hours on failing sweeps
+   must not pin yesterday's leftovers into today's feed forever. */
+function carryOverSilentLeagues(fetched, answered, endpointCount, leaguesAnswered) {
+    const sameView = !!apiMatchesView
+        && apiMatchesView.sport === currentSport
+        && (apiMatchesView.date || null) === (selectedDate || null);
+    if (!sameView || Date.now() - apiMatchesAt > LIVE_CACHE_TTL_MS) return 0;
+    const seen = new Set(fetched.map(m => m.id));
+    let carried = 0;
+    apiMatches.forEach(m => {
+        if (m && m.leagueSlug && !answered.has(m.leagueSlug) && !seen.has(m.id)) {
+            fetched.push(m);
+            seen.add(m.id);
+            carried++;
+        }
+    });
+    if (carried) {
+        console.info(`ESPN sweep: ${leaguesAnswered}/${endpointCount} league(s) answered — kept ${carried} match(es) from the silent ones.`);
+    }
+    return carried;
+}
+
 // Live-match counter shown on the badge and the hero stat (shared by the restored
 // snapshot and every sweep so the two cannot drift).
 function applyLiveCountUI() {
@@ -707,6 +750,11 @@ let spotlightMatchId = "fb-1";
 let searchOpen = false;
 let isApiMode = false;
 let apiMatches = [];
+// Which view (sport tab + day) the matches currently in apiMatches belong to.
+// Sweeps only carry old matches over when they refresh the same view — data
+// from another tab or day must never bleed into this screen.
+let apiMatchesView = null;
+let apiMatchesAt = 0;          // when that data last landed (sweep or snapshot replay)
 let apiLoading = false;
 
 // Live API extras (populated when Live API mode is active)
@@ -1892,6 +1940,8 @@ async function runAPIMatches(opts = {}) {
         // falling through to the football sweep.
         apiLoading = false;
         apiMatches = [];
+        apiMatchesView = null;
+        apiMatchesAt = 0;
         matchesContainer.innerHTML = `
             <div class="no-matches" style="text-align: center; color: var(--text-secondary); padding: 40px 0; font-size: 13px;">
                 ${t("scores.nocoverage")}
@@ -1902,6 +1952,7 @@ async function runAPIMatches(opts = {}) {
     }
     const fetched = [];
     let leaguesAnswered = 0;   // leagues whose scoreboard came back OK, even with no events
+    const answered = new Set(); // ...and which ones they were (leagues that stay silent keep their matches on screen)
     const sweepStart = Date.now();
 
     // A blocked or blackholed ESPN used to hold the page for minutes: every league
@@ -1929,6 +1980,7 @@ async function runAPIMatches(opts = {}) {
                     try {
                         const data = await fetchESPNLeague(slug, sweepAbort.signal);
                         leaguesAnswered++;
+                        answered.add(slug);
                         if (data.season && data.season.year) espnSeasonYear = data.season.year;
                         const leagueInfo = LEAGUE_NAMES[slug] || { name: slug, code: slug.split("/")[1].toUpperCase(), sport: "football" };
                         parseESPNLeagueEvents(data, leagueInfo, slug).forEach(match => fetched.push(match));
@@ -1990,7 +2042,13 @@ async function runAPIMatches(opts = {}) {
         }
     });
 
+    /* Leagues that stayed silent this sweep keep their last-known matches on
+       screen — see carryOverSilentLeagues() next to the snapshot helpers. */
+    const carriedOver = carryOverSilentLeagues(fetched, answered, endpoints.length, leaguesAnswered);
+
     apiMatches = fetched;
+    apiMatchesView = { sport: currentSport, date: selectedDate };
+    apiMatchesAt = Date.now();
     apiMatches.forEach(m => { m.favorites = favoriteIds.has(m.id); });
     apiLoading = false;
 
@@ -2000,6 +2058,11 @@ async function runAPIMatches(opts = {}) {
 
     // Update status bar timestamp (includes active transport for transparency)
     hideNetBanner(); // fresh data — clear any stale warning
+    if (carriedOver) {
+        // Honest about the gaps: some leagues did not answer this sweep, so
+        // part of the list is older than the timestamp below says.
+        showNetBanner(t("net.partial"), true);
+    }
     const lastUpdatedEl = document.getElementById("api-last-updated");
     if (lastUpdatedEl) {
         const now = new Date();
@@ -2078,6 +2141,8 @@ function setApiMode(enable, opts = {}) {
     } else {
         isApiMode = false;
         apiMatches = [];
+        apiMatchesView = null;
+        apiMatchesAt = 0;
         refreshApiModeText();
         apiModeIndicator.className = "api-indicator-dot pulsing-orange";
         apiModeBtn.style.borderColor = "";
@@ -3381,6 +3446,29 @@ function renderHighlights() {
                 <span class="news-time">${item.time || ""}</span>
             </div>
         `;
+        /* In-page playback: ESPN syndicates its clips to YouTube and the news
+           payload carries that address (videos[].links.source.href), so the
+           VideoPlayer can embed the real clip in a modal here instead of
+           sending the visitor off to espn.com. Items with no embeddable source
+           (simulation mocks, plain articles) keep the old open-in-new-tab
+           behaviour — the drag-suppression listener on the track still runs
+           first and stops propagation, so drags never open the modal. */
+        const embed = window.VideoPlayer ? VideoPlayer.sourcesOf(item) : null;
+        if (embed && (embed.youtubeId || embed.espnClipId)) {
+            if (embed.youtubeId) a.href = `https://www.youtube.com/watch?v=${embed.youtubeId}`;
+            a.addEventListener("click", (e) => {
+                e.preventDefault();
+                VideoPlayer.open({
+                    title: item.title || "",
+                    meta: `${leagueLabel}${item.time ? " · " + item.time : ""}`,
+                    image: item.image || embed.thumbnail,
+                    youtubeId: embed.youtubeId,
+                    espnClipId: embed.espnClipId,
+                    externalUrl: a.href,
+                    externalLabel: embed.youtubeId ? t("video.openYoutube") : t("video.openEspn")
+                });
+            });
+        }
         track.appendChild(a);
     });
     try { updateHighlightsSEO(items); } catch (e) {}
@@ -5564,6 +5652,10 @@ function init() {
         apiMatches = cachedLive.matches;
         apiMatches.forEach((m) => { m.favorites = favoriteIds.has(m.id); });
         isApiMode = true;
+        // restoreLiveCache only replays a snapshot saved for this exact view,
+        // so the first sweep may carry unanswered leagues over from it.
+        apiMatchesView = { sport: currentSport, date: selectedDate };
+        apiMatchesAt = cachedLive.at;
         if (!apiMatches.some((m) => m.id === spotlightMatchId)) {
             const firstLive = apiMatches.find((m) => m.status === "live");
             spotlightMatchId = (firstLive || apiMatches[0]).id;

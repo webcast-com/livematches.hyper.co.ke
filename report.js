@@ -781,28 +781,54 @@ async function fetchReportTable(slug) {
 async function fetchNextFixtures(slug, H, A) {
     const clean = cleanLeagueSlug(slug);
     const out = { H: null, A: null };
+    const involves = (ev, T) => {
+        const cs = ((ev.competitions && ev.competitions[0] && ev.competitions[0].competitors) || []);
+        return cs.some((c) => {
+            const nm = reportNorm(c.team && (c.team.displayName || c.team.shortDisplayName));
+            const ab = reportNorm(c.team && c.team.abbreviation);
+            return (nm && nm === reportNorm(T.name)) || (ab && ab === reportNorm(T.code));
+        });
+    };
+    const oppOf = (ev, T) => {
+        const cs = ((ev.competitions && ev.competitions[0] && ev.competitions[0].competitors) || []);
+        const o = cs.find((c) => {
+            const nm = reportNorm(c.team && (c.team.displayName || c.team.shortDisplayName));
+            const ab = reportNorm(c.team && c.team.abbreviation);
+            return !((nm && nm === reportNorm(T.name)) || (ab && ab === reportNorm(T.code)));
+        });
+        return (o && o.team && (o.team.displayName || o.team.shortDisplayName)) || "TBD";
+    };
+    /* Today's board alone misses most "next" fixtures — a team that played on
+       Saturday is usually nowhere on it. Walk forward one day at a time (ESPN
+       rejects ?dates=FROM-TO ranges) up to a week out, on both mirrors, and
+       stop as soon as both sides have a fixture. */
+    const p2 = (n) => String(n).padStart(2, "0");
+    const pre = [];
     try {
-        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${clean}/scoreboard?limit=100`);
-        if (!r.ok) return out;
-        const j = await r.json();
-        const pre = (j.events || []).filter((ev) => ev.status && ev.status.type && ev.status.type.state === "pre");
-        const involves = (ev, T) => {
-            const cs = ((ev.competitions && ev.competitions[0] && ev.competitions[0].competitors) || []);
-            return cs.some((c) => {
-                const nm = reportNorm(c.team && (c.team.displayName || c.team.shortDisplayName));
-                const ab = reportNorm(c.team && c.team.abbreviation);
-                return (nm && nm === reportNorm(T.name)) || (ab && ab === reportNorm(T.code));
-            });
-        };
-        const oppOf = (ev, T) => {
-            const cs = ((ev.competitions && ev.competitions[0] && ev.competitions[0].competitors) || []);
-            const o = cs.find((c) => {
-                const nm = reportNorm(c.team && (c.team.displayName || c.team.shortDisplayName));
-                const ab = reportNorm(c.team && c.team.abbreviation);
-                return !((nm && nm === reportNorm(T.name)) || (ab && ab === reportNorm(T.code)));
-            });
-            return (o && o.team && (o.team.displayName || o.team.shortDisplayName)) || "TBD";
-        };
+        for (let i = 0; i < 7; i++) {
+            const day = new Date();
+            day.setDate(day.getDate() + i);
+            const dayQs = `${day.getFullYear()}${p2(day.getMonth() + 1)}${p2(day.getDate())}`;
+            let answered = false;
+            for (const host of ["https://site.web.api.espn.com", "https://site.api.espn.com"]) {
+                try {
+                    const ctl = new AbortController();
+                    const timer = setTimeout(() => ctl.abort(), 9000);
+                    const r = await fetch(`${host}/apis/site/v2/sports/soccer/${clean}/scoreboard?dates=${dayQs}&limit=100`, { signal: ctl.signal });
+                    clearTimeout(timer);
+                    if (!r.ok) continue;
+                    const j = await r.json();
+                    if (j && Array.isArray(j.events)) {
+                        answered = true;
+                        j.events.forEach((ev) => {
+                            if (ev.status && ev.status.type && ev.status.type.state === "pre") pre.push(ev);
+                        });
+                    }
+                    break;
+                } catch (e) { /* next mirror */ }
+            }
+            if (answered && pre.some((ev) => involves(ev, H)) && pre.some((ev) => involves(ev, A))) break;
+        }
         [["H", H], ["A", A]].forEach(([key, T]) => {
             const nx = pre.filter((ev) => involves(ev, T)).sort((a, b) => new Date(a.date) - new Date(b.date))[0];
             if (nx) out[key] = { opp: oppOf(nx, T), date: nx.date || "" };

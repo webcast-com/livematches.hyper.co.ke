@@ -153,6 +153,79 @@ function renderHighlightsGrid() {
             </div>
         `;
     }).join("");
+
+    wireHubCards(gridEl, items);
+}
+
+/* In-page playback for the hub. A scoreboard card carries no clip of its own,
+   so the click asks the match summary for ESPN's highlight video — its
+   videos[].links.source address is the syndicated YouTube upload, which the
+   VideoPlayer embeds in a modal on this page instead of redirecting to
+   espn.com. No clip (yet) → the modal says so plainly and offers the YouTube
+   search the card used to open directly. Without videoplayer.js the anchors
+   keep their old target="_blank" behaviour untouched. */
+function wireHubCards(grid, items) {
+    if (!window.VideoPlayer) return;
+    Array.from(grid.children).forEach((card, i) => {
+        const item = items[i];
+        if (!item) return;
+        card.querySelectorAll("a[href]").forEach((a) => {
+            a.addEventListener("click", (e) => {
+                e.preventDefault();
+                playHubItem(item, a.getAttribute("href"));
+            });
+        });
+    });
+}
+
+async function playHubItem(item, searchUrl) {
+    const meta = [item.leagueName || item.leagueCode || "", item.time || ""].filter(Boolean).join(" · ");
+    VideoPlayer.open({ title: item.title, meta, image: item.image, loading: true });
+    let sources = null;
+    if (item.slug && item.id) {
+        try { sources = await summaryVideoSources(item.slug, item.id); } catch (e) { sources = null; }
+    }
+    if (sources && (sources.youtubeId || sources.espnClipId)) {
+        VideoPlayer.open({
+            title: item.title,
+            meta,
+            image: sources.thumbnail || item.image,
+            youtubeId: sources.youtubeId,
+            espnClipId: sources.espnClipId,
+            externalUrl: sources.youtubeId ? `https://www.youtube.com/watch?v=${sources.youtubeId}` : searchUrl,
+            externalLabel: t("video.openYoutube")
+        });
+    } else {
+        VideoPlayer.open({
+            title: item.title,
+            meta,
+            image: item.image,
+            message: t("video.noembed"),
+            externalUrl: searchUrl,
+            externalLabel: t("video.searchYoutube")
+        });
+    }
+}
+
+/* The match summary's own highlight clip. espnJSON() above insists on an
+   events array (scoreboard shape); a summary is a different document, so this
+   walks the same mirrors with a plain ok/json gate. An answered summary with
+   no videos is an answer too — "no clip yet" — and must not fall through to
+   the next mirror as if it had failed. */
+async function summaryVideoSources(slug, eventId) {
+    for (const host of ESPN_MIRRORS) {
+        try {
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 9000);
+            const r = await fetch(`${host}/apis/site/v2/sports/soccer/${slug}/summary?event=${encodeURIComponent(eventId)}`, { signal: ctl.signal });
+            clearTimeout(timer);
+            if (!r.ok) continue;
+            const data = await r.json();
+            const vids = data && Array.isArray(data.videos) ? data.videos : [];
+            return VideoPlayer.sourcesOf({ raw: { videos: vids } });
+        } catch (e) { /* next mirror */ }
+    }
+    return null;
 }
 
 /* ESPN mirrors, tried in order: site.web.api first (the one the dashboard itself
@@ -208,6 +281,7 @@ function eventToHighlight(e, l) {
     const crest = (home.team && home.team.logo) || "";
     return {
         id: e.id,
+        slug: l.slug,   // league slug — the summary call that finds the match's own clip
         title: `${homeName} ${homeScore} - ${awayScore} ${awayName}: Match Highlights`,
         homeTeam: homeName,
         awayTeam: awayName,

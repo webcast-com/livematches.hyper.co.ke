@@ -5,7 +5,7 @@
    the copy behind the precache refreshes itself on the next visit (it used to
    be cache-first, which pinned whatever was installed until someone bumped
    this string). Bump it when the precache list itself changes. */
-const SW_VERSION = 'v6';
+const SW_VERSION = 'v7';
 const STATIC_CACHE = `scorehub-static-${SW_VERSION}`;
 const RUNTIME_CACHE = `scorehub-runtime-${SW_VERSION}`;
 const OFFLINE_URL = 'offline.html';
@@ -21,6 +21,7 @@ const PRECACHE = [
   'mma.html', 'formula-1.html',
   'offline.html', 'manifest.webmanifest',
   'style.css', 'app.js', 'sport-pages.js', 'i18n.js', 'seo.js', 'pwa.js', 'share.js', 'analytics.js',
+  'videoplayer.js',
   'match.html', 'match.js',
   'preview.html', 'preview.js', 'report.html', 'report.js',
   'previews.html', 'previews.js', 'standings.html', 'standings.js',

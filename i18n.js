@@ -31,6 +31,7 @@ en: {
     "upd.cached": "Showing last saved scores from {time} · {n} events — refreshing…",
     "net.offline": "You're offline — showing last available scores.",
     "net.failed": "Live update failed — showing last available scores.",
+    "net.partial": "Some leagues didn't answer this update — their last known scores are still shown.",
     "net.back": "Back online — refreshing live scores…",
     "notif.apifail": "Live data unreachable (network/CDN block). Switched to Simulation Mode.",
     "notif.dateneed": "Date browsing needs Live API Mode — tap the mode toggle up top",
@@ -171,7 +172,14 @@ en: {
     "share.copy": "🔗 Copy link", "share.shared": "Shared ✓", "share.downloaded": "Downloaded ✓",
     "share.dlfailed": "Download failed", "share.copied": "Copied ✓", "share.copyfailed": "Copy failed",
     "shop.ph": "Search clubs… (e.g. Arsenal)", "shop.aria": "Search clubs",
-    "shop.official": "Official store ↗"
+    "shop.official": "Official store ↗",
+    "video.close": "Close player", "video.title": "Highlights",
+    "video.loading": "Loading highlight…",
+    "video.noembed": "No embeddable clip for this match yet.",
+    "video.openYoutube": "Watch on YouTube ↗",
+    "video.searchYoutube": "Search highlights on YouTube ↗",
+    "video.openEspn": "Watch on ESPN ↗",
+    "video.openLink": "Open the clip's own page ↗"
 },
 sw: {
     "nav.home": "Nyumbani", "nav.live": "Matokeo Live", "nav.fixtures": "Ratiba", "nav.leagues": "Ligi",
@@ -195,6 +203,7 @@ sw: {
     "upd.cached": "Tunaonyesha matokeo ya mwisho yaliyohifadhiwa kutoka {time} · matukio {n} — tunasasisha…",
     "net.offline": "Uko nje ya mtandao — tunaonyesha matokeo ya mwisho yaliyopatikana.",
     "net.failed": "Imeshindwa kusasisha — tunaonyesha matokeo ya mwisho.",
+    "net.partial": "Ligi zingine hazikujibu sasisho hili — matokeo yao ya mwisho yanaonyeshwa bado.",
     "net.back": "Umerudi mtandaoni — tunapakua matokeo mapya…",
     "notif.apifail": "Data live haipatikani. Tumebadilisha hadi Mfumo wa Majaribio.",
     "notif.dateneed": "Kuvinjari tarehe kunahitaji API Live — gusa kitufe cha hali hapo juu",
@@ -336,7 +345,14 @@ sw: {
     "share.copy": "🔗 Nakili kiungo", "share.shared": "Imeshirikiwa ✓", "share.downloaded": "Imepakuliwa ✓",
     "share.dlfailed": "Imeshindwa kupakua", "share.copied": "Imenakiliwa ✓", "share.copyfailed": "Imeshindwa kunakili",
     "shop.ph": "Tafuta klabu… (k.m. Arsenal)", "shop.aria": "Tafuta klabu",
-    "shop.official": "Duka rasmi ↗"
+    "shop.official": "Duka rasmi ↗",
+    "video.close": "Funga kicheza", "video.title": "Matukio muhimu",
+    "video.loading": "Inapakia video…",
+    "video.noembed": "Bado hakuna klipu inayoweza kucheza hapa kwa mechi hii.",
+    "video.openYoutube": "Tazama kwenye YouTube ↗",
+    "video.searchYoutube": "Tafuta video za mechi hii kwenye YouTube ↗",
+    "video.openEspn": "Tazama kwenye ESPN ↗",
+    "video.openLink": "Fungua ukurasa wa klipu ↗"
 }};
 
 function t(key) {
