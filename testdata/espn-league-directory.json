@@ -1,5 +1,5 @@
 {
- "at": "2026-11-29T02:49:41.749Z",
+ "at": "2026-11-30T17:17:36.104Z",
  "directory": {
   "rugby": [
    {
@@ -9,7 +9,7 @@
     "name": "French Top 14",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 13,
+    "events": 14,
     "espnName": "French Top 14"
    },
    {
@@ -39,7 +39,7 @@
     "name": "Prem Rugby",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 4,
+    "events": 5,
     "espnName": "Gallagher Prem"
    },
    {
