@@ -1,8 +1,27 @@
-/* ScoreHub Highlights Hub — video highlights, match recaps & goal roundups
-   Pulls live finished match data from ESPN scoreboards and builds instant YouTube links. */
+/* ScoreHub Highlights Hub — video highlights, match recaps & goal roundups.
+   Primary source: the public Hyper highlights feed
+   (https://hyper.co.ke/api/highlights/feed, version 1). It is a stored index of
+   real ESPN clips, cross-origin readable and key-less, so the page renders
+   actual clip thumbnails and plays the stored MP4/HLS rendition in-page.
+   If the feed is unreachable the page falls back to its old ESPN scoreboard
+   sweep, and finally to labelled illustrative samples. */
 
-function matchHighlightUrl(homeTeam, awayTeam, leagueName) {
-    const q = `${homeTeam || ""} vs ${awayTeam || ""} highlights ${leagueName || ""}`.trim();
+const FEED = window.ScoreHubHighlightsFeed;
+const HIGHLIGHTS_FEED = FEED.FEED;
+const HIGHLIGHTS_PAGE_SIZE = 60;
+const FEED_ALL_KEY = "All";      // feedCache entry for the unfiltered first page
+const FEED_LEAGUE_SLUGS = FEED.LEAGUE_SLUGS;
+const FEED_CODE_BY_SLUG = FEED.CODE_BY_SLUG;
+
+/* The six football chips the page has always shown, plus the competitions that
+   actually carry clips in the stored index. */
+const FEED_LEAGUE_CODES = Object.keys(FEED_LEAGUE_SLUGS);
+
+function matchHighlightUrl(homeTeam, awayTeam, leagueName, title) {
+    const teams = [homeTeam, awayTeam].filter(Boolean).join(" vs ");
+    const q = teams
+        ? `${teams} highlights ${leagueName || ""}`.trim()
+        : (title || `${leagueName || ""} highlights`).trim();
     return `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
 }
 
@@ -93,6 +112,10 @@ const CURATED_HIGHLIGHTS = [
 let allHighlights = [];
 let activeHighlightsLeague = "All";
 let highlightsSearchQuery = "";
+let highlightsVisible = HIGHLIGHTS_PAGE_SIZE;
+let highlightsEmptyMessage = "";
+let highlightsSelection = 0;
+let feedMode = false;
 
 function escapeHtml(s) {
     return String(s || "")
@@ -102,68 +125,140 @@ function escapeHtml(s) {
         .replace(/"/g, "&quot;");
 }
 
-function renderHighlightsGrid() {
-    const gridEl = document.getElementById("highlights-grid");
-    if (!gridEl) return;
+/* Thin wrappers over the shared feed module, so the hub and the homepage
+   strip always parse the same rows the same way. */
+const httpUrl = FEED.httpUrl;
+const feedUrlFor = FEED.feedUrlFor;
+const feedNextUrl = FEED.feedNextUrl;
+const formatDuration = FEED.formatDuration;
+const normalizeFeedClip = FEED.normalizeClip;
 
+/* Merge feed pages, dropping a clip that appears twice. The feed already answers
+   newest-first across both kinds (a league video is published after the matches
+   it follows), so the first page's order is kept and later pages append — a
+   client-side re-sort would let a late-published league clip jump the queue. */
+function mergeFeedEntries(entries) {
+    const byId = new Map();
+    (entries || []).forEach(entry => {
+        const items = entry && Array.isArray(entry.items) ? entry.items : [];
+        items.forEach(item => { if (!byId.has(item.id)) byId.set(item.id, item); });
+    });
+    return Array.from(byId.values());
+}
+
+function loadFeedLeague(code, force) {
+    return FEED.load(code, force);
+}
+
+function loadMoreFeedLeague(code) {
+    return FEED.loadMore(code);
+}
+
+/* "All" is one unfiltered request for the newest clips in the store (the feed
+   answers newest first); a chip is the same request scoped to its competition.
+   Both are cached for the feed's own max-age. */
+const feedEntryFor = code => FEED.cache.get(code);
+
+function filteredHighlights() {
     let items = allHighlights;
     if (activeHighlightsLeague !== "All") {
         items = items.filter(h => h.leagueCode === activeHighlightsLeague);
     }
-    if (highlightsSearchQuery.trim()) {
-        const q = highlightsSearchQuery.toLowerCase();
-        items = items.filter(h => {
-            const t = (h.title || "").toLowerCase();
-            const home = (h.homeTeam || "").toLowerCase();
-            const away = (h.awayTeam || "").toLowerCase();
-            const lg = (h.leagueName || "").toLowerCase();
-            return t.includes(q) || home.includes(q) || away.includes(q) || lg.includes(q);
-        });
+    const q = highlightsSearchQuery.trim().toLowerCase();
+    if (q) {
+        items = items.filter(h => [
+            h.title, h.homeTeam, h.awayTeam, h.leagueName, h.eventName, h.sport,
+            Array.isArray(h.teams) ? h.teams.join(" ") : ""
+        ].some(v => String(v || "").toLowerCase().includes(q)));
     }
+    return items;
+}
 
+function showHighlightsLoading(message) {
+    const gridEl = document.getElementById("highlights-grid");
+    if (gridEl) {
+        gridEl.innerHTML = `<p class="loading-note" style="grid-column:1/-1;">${escapeHtml(message)}</p>`;
+    }
+    const row = document.getElementById("highlights-more-row");
+    if (row) row.hidden = true;
+}
+
+function updateHighlightsSource(mode) {
+    const el = document.getElementById("highlights-source");
+    if (!el) return;
+    const key = mode === "feed" ? "highlights.feedsource"
+        : mode === "espn" ? "highlights.espnsource"
+        : "highlights.samplesource";
+    el.textContent = t(key);
+}
+
+function updateHighlightsMore(total) {
+    const row = document.getElementById("highlights-more-row");
+    const btn = document.getElementById("highlights-more");
+    if (!row || !btn) return;
+    const moreLocal = total > highlightsVisible;
+    const entry = feedMode ? feedEntryFor(activeHighlightsLeague) : null;
+    const moreRemote = !!(entry && entry.next);
+    row.hidden = !(moreLocal || moreRemote);
+    btn.disabled = false;
+    btn.textContent = t("highlights.loadmore");
+}
+
+function renderHighlightsGrid() {
+    const gridEl = document.getElementById("highlights-grid");
+    if (!gridEl) return;
+
+    const items = filteredHighlights();
     if (!items.length) {
-        gridEl.innerHTML = `<p class="loading-note" style="grid-column:1/-1;">No match highlights found matching your filter.</p>`;
+        gridEl.innerHTML = `<p class="loading-note" style="grid-column:1/-1;">${escapeHtml(highlightsEmptyMessage || t("highlights.empty"))}</p>`;
+        updateHighlightsMore(0);
         return;
     }
 
-    gridEl.innerHTML = items.map(item => {
+    const shown = items.slice(0, highlightsVisible);
+    gridEl.innerHTML = shown.map(item => {
         const title = escapeHtml(item.title);
         const league = escapeHtml(item.leagueName || item.leagueCode);
         const time = escapeHtml(item.time || "Recent");
-        const img = escapeHtml(item.image || "icon-512.png");
-        const hlUrl = matchHighlightUrl(item.homeTeam, item.awayTeam, item.leagueName || item.leagueCode);
+        const img = escapeHtml(httpUrl(item.image) || "icon-512.png");
+        const hlUrl = escapeHtml(httpUrl(item.page) || matchHighlightUrl(item.homeTeam, item.awayTeam, item.leagueName || item.leagueCode, item.title));
         const sample = item.isSample ? `<span class="news-badge" title="Illustrative example — live highlights are unavailable">Sample</span>` : "";
+        const live = item.status === "live" ? `<span class="news-badge highlight-hub-live">${escapeHtml(t("highlights.live"))}</span>` : "";
+        const duration = item.duration ? `<span class="highlight-hub-duration">${escapeHtml(formatDuration(item.duration))}</span>` : "";
+        const watch = item.fromFeed
+            ? `<span>▶ ${escapeHtml(t("highlights.play"))}</span>`
+            : `<span>🎥 ${escapeHtml(t("highlights.watch"))} ↗</span>`;
 
         return `
             <div class="highlight-hub-card">
-                <a href="${hlUrl}" target="_blank" rel="noopener" class="highlight-hub-thumb" aria-label="Watch ${title}">
+                <a href="${hlUrl}" target="_blank" rel="noopener" class="highlight-hub-thumb" aria-label="${escapeHtml(`Watch ${item.title}`)}">
                     <img src="${img}" alt="${title}" width="600" height="338" loading="lazy" decoding="async" class="${item.imageIsCrest ? "is-crest" : ""}" onerror="this.src='icon-512.png';" />
                     <span class="highlight-hub-play">&#9658;</span>
+                    ${duration}
                 </a>
                 <div class="highlight-hub-info">
                     <h3 class="highlight-hub-title">${title}</h3>
                     <div class="highlight-hub-meta">
-                        <span class="news-badge">${league}</span>${sample}
+                        <span class="highlight-hub-badges"><span class="news-badge">${league}</span>${live}${sample}</span>
                         <span>${time}</span>
                     </div>
                     <a href="${hlUrl}" target="_blank" rel="noopener" class="highlight-btn-watch">
-                        <span>🎥 Watch Highlights ↗</span>
+                        ${watch}
                     </a>
                 </div>
             </div>
         `;
     }).join("");
 
-    wireHubCards(gridEl, items);
+    wireHubCards(gridEl, shown);
+    updateHighlightsMore(items.length);
 }
 
-/* In-page playback for the hub. A scoreboard card carries no clip of its own,
-   so the click asks the match summary for ESPN's highlight video — its
-   videos[].links.source address is the syndicated YouTube upload, which the
-   VideoPlayer embeds in a modal on this page instead of redirecting to
-   espn.com. No clip (yet) → the modal says so plainly and offers the YouTube
-   search the card used to open directly. Without videoplayer.js the anchors
-   keep their old target="_blank" behaviour untouched. */
+/* In-page playback for the hub. Feed clips already carry the stored MP4/HLS
+   rendition, so they play straight away; an ESPN scoreboard card has no clip of
+   its own and asks the match summary for ESPN's highlight video. A clip with no
+   file but an ESPN page is embedded through the ESPN iframe. Nothing embeddable
+   → the modal says so and offers the external page / YouTube search instead. */
 function wireHubCards(grid, items) {
     if (!window.VideoPlayer) return;
     Array.from(grid.children).forEach((card, i) => {
@@ -180,6 +275,49 @@ function wireHubCards(grid, items) {
 
 async function playHubItem(item, searchUrl) {
     const meta = [item.leagueName || item.leagueCode || "", item.time || ""].filter(Boolean).join(" · ");
+    const externalUrl = httpUrl(item.page) || searchUrl;
+    const externalLabel = item.page ? t("video.openEspn") : t("video.searchYoutube");
+
+    if (item.mp4 || item.hls) {
+        VideoPlayer.open({
+            title: item.title,
+            meta,
+            image: item.image,
+            mp4: item.mp4,
+            hls: item.hls,
+            externalUrl,
+            externalLabel
+        });
+        return;
+    }
+
+    if (item.page && !item.fromFeed) {
+        VideoPlayer.open({
+            title: item.title,
+            meta,
+            image: item.image,
+            espnClipId: VideoPlayer.espnClipId(item.page),
+            message: t("video.noembed"),
+            externalUrl,
+            externalLabel
+        });
+        return;
+    }
+    // A stored clip with no playable rendition (ESPN reports the clip but no
+    // MP4): show its poster and a labelled link to the clip's own page instead
+    // of a player the CDN may refuse.
+    if (item.fromFeed) {
+        VideoPlayer.open({
+            title: item.title,
+            meta,
+            image: item.image,
+            message: t("video.noembed"),
+            externalUrl,
+            externalLabel
+        });
+        return;
+    }
+
     VideoPlayer.open({ title: item.title, meta, image: item.image, loading: true });
     let sources = null;
     if (item.slug && item.id) {
@@ -207,7 +345,7 @@ async function playHubItem(item, searchUrl) {
     }
 }
 
-/* The match summary's own highlight clip. espnJSON() above insists on an
+/* The match summary's own highlight clip. espnJSON() below insists on an
    events array (scoreboard shape); a summary is a different document, so this
    walks the same mirrors with a plain ok/json gate. An answered summary with
    no videos is an answer too — "no clip yet" — and must not fall through to
@@ -282,6 +420,7 @@ function eventToHighlight(e, l) {
     return {
         id: e.id,
         slug: l.slug,   // league slug — the summary call that finds the match's own clip
+        kind: "match",
         title: `${homeName} ${homeScore} - ${awayScore} ${awayName}: Match Highlights`,
         homeTeam: homeName,
         awayTeam: awayName,
@@ -291,16 +430,17 @@ function eventToHighlight(e, l) {
         date: e.date || "",
         time: relativeDay(e.date),
         image: crest,
-        imageIsCrest: !!crest
+        imageIsCrest: !!crest,
+        page: null,
+        mp4: null,
+        hls: null,
+        duration: null,
+        fromFeed: false,
+        isSample: false
     };
 }
 
-async function fetchLiveHighlights() {
-    const gridEl = document.getElementById("highlights-grid");
-    const errorEl = document.getElementById("highlights-error");
-    if (gridEl) gridEl.innerHTML = `<p class="loading-note" style="grid-column:1/-1;">Loading latest match highlights…</p>`;
-    if (errorEl) errorEl.hidden = true;
-
+async function fetchScoreboardHighlights() {
     // One request per league per day: ESPN rejects ?dates=FROM-TO ranges
     const days = [];
     for (let i = 0; i <= HIGHLIGHT_DAYS_BACK; i++) {
@@ -327,18 +467,105 @@ async function fetchLiveHighlights() {
     const live = Array.from(byId.values())
         .sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0))
         .slice(0, HIGHLIGHT_MAX_ITEMS);
+    return { live, answered };
+}
 
+async function fetchLiveHighlights(force) {
+    const errorEl = document.getElementById("highlights-error");
+    showHighlightsLoading(t("highlights.loading"));
+    if (errorEl) errorEl.hidden = true;
+    highlightsVisible = HIGHLIGHTS_PAGE_SIZE;
+    highlightsEmptyMessage = "";
+
+    // Primary: the stored Hyper feed.
+    let entry = null;
+    try { entry = await loadFeedLeague(FEED_ALL_KEY, force); } catch (e) { entry = null; }
+    if (entry) {
+        feedMode = true;
+        allHighlights = mergeFeedEntries([entry]);
+        highlightsEmptyMessage = t("highlights.empty");
+        updateHighlightsSource("feed");
+        renderHighlightsGrid();
+        return;
+    }
+
+    // Fallback: the old ESPN scoreboard sweep (real finished matches, clips
+    // resolved per match from its summary when one is pressed).
+    feedMode = false;
+    const { live, answered } = await fetchScoreboardHighlights();
     if (live.length) {
         allHighlights = live;
+        updateHighlightsSource("espn");
     } else if (answered) {
         // ESPN answered: there simply are no finished matches in the window (international break…)
         allHighlights = [];
-        if (gridEl) gridEl.innerHTML = `<p class="loading-note" style="grid-column:1/-1;">No finished matches in the last ${HIGHLIGHT_DAYS_BACK} days. Check back after the next round of fixtures.</p>`;
+        highlightsEmptyMessage = `No finished matches in the last ${HIGHLIGHT_DAYS_BACK} days. Check back after the next round of fixtures.`;
+        updateHighlightsSource("espn");
+        renderHighlightsGrid();
         return;
     } else {
         // Nothing reachable. The curated cards are illustrative, not real results, so they
         // are labelled as samples and the error banner (with Retry) is shown.
-        allHighlights = CURATED_HIGHLIGHTS.map(h => ({ ...h, isSample: true }));
+        allHighlights = CURATED_HIGHLIGHTS.map(h => ({ ...h, isSample: true, fromFeed: false }));
+        updateHighlightsSource("sample");
+        if (errorEl) errorEl.hidden = false;
+    }
+    renderHighlightsGrid();
+}
+
+/* Chip click: query the feed for that competition (cached for a minute), so a
+   league with more than one page of clips is not limited to the All view. */
+async function selectHighlightsLeague(code) {
+    const token = ++highlightsSelection;
+    activeHighlightsLeague = code;
+    highlightsVisible = HIGHLIGHTS_PAGE_SIZE;
+    highlightsEmptyMessage = "";
+    const errorEl = document.getElementById("highlights-error");
+    if (errorEl) errorEl.hidden = true;
+
+    if (!feedMode) {
+        renderHighlightsGrid();
+        return;
+    }
+
+    showHighlightsLoading(t("highlights.loading"));
+    const key = code === "All" ? FEED_ALL_KEY : code;
+    try {
+        const entry = await loadFeedLeague(key, false);
+        if (token !== highlightsSelection) return;
+        allHighlights = mergeFeedEntries([entry]);
+        highlightsEmptyMessage = code === "All" ? t("highlights.empty") : t("highlights.emptyLeague");
+    } catch (e) {
+        if (token !== highlightsSelection) return;
+        allHighlights = mergeFeedEntries([FEED.cache.get(key)].filter(Boolean));
+        highlightsEmptyMessage = t("highlights.emptyLeague");
+        if (errorEl) errorEl.hidden = false;
+    }
+    renderHighlightsGrid();
+}
+
+async function loadMoreHighlights() {
+    const btn = document.getElementById("highlights-more");
+    const errorEl = document.getElementById("highlights-error");
+    const items = filteredHighlights();
+    if (items.length > highlightsVisible) {
+        highlightsVisible += HIGHLIGHTS_PAGE_SIZE;
+        renderHighlightsGrid();
+        return;
+    }
+    if (!feedMode) return;
+
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = t("highlights.loadingmore");
+    }
+    try {
+        const key = activeHighlightsLeague === "All" ? FEED_ALL_KEY : activeHighlightsLeague;
+        await loadMoreFeedLeague(key);
+        allHighlights = mergeFeedEntries([FEED.cache.get(key)].filter(Boolean));
+        highlightsVisible += HIGHLIGHTS_PAGE_SIZE;
+        if (errorEl) errorEl.hidden = true;
+    } catch (e) {
         if (errorEl) errorEl.hidden = false;
     }
     renderHighlightsGrid();
@@ -349,6 +576,7 @@ function initHighlightsHub() {
     if (searchInput) {
         searchInput.addEventListener("input", (e) => {
             highlightsSearchQuery = e.target.value;
+            highlightsVisible = HIGHLIGHTS_PAGE_SIZE;
             renderHighlightsGrid();
         });
     }
@@ -358,17 +586,21 @@ function initHighlightsHub() {
         btn.addEventListener("click", () => {
             chips.forEach(b => b.classList.remove("active"));
             btn.classList.add("active");
-            activeHighlightsLeague = btn.getAttribute("data-league") || "All";
-            renderHighlightsGrid();
+            selectHighlightsLeague(btn.getAttribute("data-league") || "All");
         });
     });
 
     const retryBtn = document.getElementById("highlights-retry");
     if (retryBtn) {
-        retryBtn.addEventListener("click", fetchLiveHighlights);
+        retryBtn.addEventListener("click", () => fetchLiveHighlights(true));
     }
 
-    fetchLiveHighlights();
+    const moreBtn = document.getElementById("highlights-more");
+    if (moreBtn) {
+        moreBtn.addEventListener("click", loadMoreHighlights);
+    }
+
+    fetchLiveHighlights(false);
 }
 
 document.addEventListener("DOMContentLoaded", initHighlightsHub);

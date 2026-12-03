@@ -3,12 +3,15 @@
    tab, sending the visitor off-site. ESPN syndicates nearly every clip to
    YouTube and the news/summary payloads carry that address as
    videos[].links.source.href — this player parses it and embeds the clip in a
-   modal right here (youtube-nocookie: no cookies set until playback). When a
-   clip genuinely has no embeddable source, the modal says so and offers the
-   old external link as an explicit escape hatch instead of a surprise
-   redirect. Shared by the homepage strip (app.js) and the highlights hub
-   (highlights.js); the modal DOM is built on first open, so no page markup is
-   needed. */
+   modal right here (youtube-nocookie: no cookies set until playback). The
+   highlights hub also feeds stored clips straight from the Hyper highlights
+   feed: those rows carry the clip's own MP4 (and HLS) rendition, which the
+   modal plays in a plain <video> with the feed thumbnail as its poster. When a
+   clip genuinely has no playable source — or the CDN refuses the file — the
+   modal says so and offers the clip's own page as an explicit escape hatch
+   instead of a dead player. Shared by the homepage strip (app.js) and the
+   highlights hub (highlights.js); the modal DOM is built on first open, so no
+   page markup is needed. */
 window.VideoPlayer = (function () {
     "use strict";
 
@@ -21,6 +24,18 @@ window.VideoPlayer = (function () {
             .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
     function attr(s) { return esc(s).replace(/"/g, "&quot;"); }
+
+    /* The Hyper highlights feed hands the page the clip's own CDN addresses.
+       Only absolute http(s) URLs are allowed into a media element. */
+    function mediaUrl(value) {
+        if (typeof value !== "string" || !value.trim()) return null;
+        try {
+            const u = new URL(value);
+            return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
+        } catch (e) {
+            return null;
+        }
+    }
 
     // i18n.js may not be loaded on every page that includes the player.
     function label(key, fallback) {
@@ -147,8 +162,65 @@ window.VideoPlayer = (function () {
         return dom;
     }
 
+    /* The clip's own file (from the Hyper highlights feed), with the feed
+       thumbnail as poster. `mp4` is the widely-supported rendition; `hls` is
+       offered as an additional <source> and the browser picks what it can
+       decode — Safari plays HLS natively, everything else takes the MP4.
+       preload="metadata" keeps a board of cards from pulling streams on open;
+       the file itself is only fetched when the reader presses play. If every
+       rendition fails (ESPN geo-restricts some per competition), the player
+       gives way to the poster and a labelled external link. */
+    function mountDirectVideo(frame, o) {
+        const mp4 = mediaUrl(o.mp4);
+        const hls = mediaUrl(o.hls);
+        const poster = mediaUrl(o.image);
+        if (!mp4 && !hls) return false;
+
+        frame.innerHTML = "";
+        const video = document.createElement("video");
+        video.className = "video-modal-media";
+        video.setAttribute("controls", "");
+        video.setAttribute("playsinline", "");
+        video.setAttribute("preload", "metadata");
+        video.setAttribute("aria-label", o.title || label("video.title", "Highlight video"));
+        if (poster) video.setAttribute("poster", poster);
+
+        const sources = [];
+        if (mp4) sources.push({ src: mp4, type: "video/mp4" });
+        if (hls) sources.push({ src: hls, type: "application/x-mpegURL" });
+
+        let failed = false;
+        const fail = () => {
+            if (failed) return;
+            failed = true;
+            const img = poster
+                ? `<img class="video-modal-fallback-img" src="${attr(poster)}" alt="" width="640" height="360">`
+                : "";
+            frame.innerHTML = `${img}<span class="video-modal-loading">${esc(label("video.mediaerror", "This clip's video file could not be loaded here. Use the link below to watch it on the broadcaster's page."))}</span>`;
+        };
+
+        /* A <source> error is not a dead clip: the browser moves on to the
+           next source (MP4 first, then HLS on Safari), so the player only gives
+           way once every rendition has failed. A media-level error (no source
+           could be decoded at all) is already fatal on its own. */
+        const nodes = sources.map((source) => {
+            const el = document.createElement("source");
+            el.setAttribute("src", source.src);
+            el.setAttribute("type", source.type);
+            el.addEventListener("error", () => {
+                el.dataset.failed = "1";
+                if (nodes.length && nodes.every((n) => n.dataset.failed === "1")) fail();
+            });
+            video.appendChild(el);
+            return el;
+        });
+        video.addEventListener("error", fail);
+        frame.appendChild(video);
+        return true;
+    }
+
     /* opts: { title, meta, image, loading?, message?, youtubeId?, espnClipId?,
-               externalUrl?, externalLabel? }
+               mp4?, hls?, externalUrl?, externalLabel? }
        Calling open() again while the modal is up just swaps the content — the
        highlights hub uses that for its loading → playing handoff. */
     function open(opts) {
@@ -164,7 +236,9 @@ window.VideoPlayer = (function () {
 
         const ytId = validId(o.youtubeId);
         const espnId = /^\d{5,}$/.test(String(o.espnClipId || "")) ? String(o.espnClipId) : null;
-        if (ytId) {
+        if (mountDirectVideo(d.frame, o)) {
+            /* the stored rendition from the Hyper feed */
+        } else if (ytId) {
             d.frame.innerHTML = `<iframe title="${attr(o.title || "Highlight video")}" src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&amp;rel=0&amp;modestbranding=1" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>`;
         } else if (espnId) {
             d.frame.innerHTML = `<iframe title="${attr(o.title || "Highlight video")}" src="https://www.espn.com/core/video/iframe?id=${espnId}&amp;autoplay=true" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>`;
@@ -194,7 +268,12 @@ window.VideoPlayer = (function () {
     function close() {
         if (!dom) return;
         dom.overlay.classList.remove("active");
-        dom.frame.innerHTML = "";    // dropping the iframe stops playback (audio too)
+        const video = dom.frame.querySelector("video");
+        if (video) {
+            try { video.pause(); } catch (e) { /* nothing playing */ }
+            video.removeAttribute("src");
+        }
+        dom.frame.innerHTML = "";    // dropping the iframe/video stops playback (audio too)
         dom.actions.innerHTML = "";
         if (opener && typeof opener.focus === "function") {
             try { opener.focus(); } catch (e) {}
@@ -202,5 +281,5 @@ window.VideoPlayer = (function () {
         opener = null;
     }
 
-    return { open, close, youTubeId, espnClipId, sourcesOf, canEmbed };
+    return { open, close, youTubeId, espnClipId, sourcesOf, canEmbed, mediaUrl };
 })();

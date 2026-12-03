@@ -94,6 +94,16 @@ en: {
     "news.hubsub": "Breaking news, tactical insights, and match stories across top leagues worldwide.",
     "highlights.hubtitle": "Match Highlights",
     "highlights.hubsub": "Watch the best goals, extended match highlights and post-game reviews from worldwide competitions.",
+    "highlights.loading": "Loading latest match highlights…",
+    "highlights.empty": "No highlights found matching your filter.",
+    "highlights.emptyLeague": "No stored clips for this competition right now — try another league or check back after the next fixtures.",
+    "highlights.live": "LIVE",
+    "highlights.play": "Play clip",
+    "highlights.loadmore": "Load more highlights",
+    "highlights.loadingmore": "Loading more…",
+    "highlights.feedsource": "Clips and thumbnails are loaded from the Hyper highlights feed; video files are hosted by ESPN's CDN.",
+    "highlights.espnsource": "Live finished matches from ESPN; clips play from official broadcaster channels.",
+    "highlights.samplesource": "Illustrative sample clips — live highlights are unavailable right now.",
     "home.newstitle": "Latest Football News",
     "home.newssub": "Breaking stories, transfer rumours, match reports & analysis",
     "home.newsall": "View All News →",
@@ -179,7 +189,8 @@ en: {
     "video.openYoutube": "Watch on YouTube ↗",
     "video.searchYoutube": "Search highlights on YouTube ↗",
     "video.openEspn": "Watch on ESPN ↗",
-    "video.openLink": "Open the clip's own page ↗"
+    "video.openLink": "Open the clip's own page ↗",
+    "video.mediaerror": "This clip's video file could not be loaded here. Use the link below to watch it on the broadcaster's page."
 },
 sw: {
     "nav.home": "Nyumbani", "nav.live": "Matokeo Live", "nav.fixtures": "Ratiba", "nav.leagues": "Ligi",
@@ -267,6 +278,16 @@ sw: {
     "news.hubsub": "Habari zinazochipuka, mbinu na ripoti za mechi katika ligi bora duniani.",
     "highlights.hubtitle": "Vivutio vya Mechi",
     "highlights.hubsub": "Tazama magoli bora, vivutio na muhtasari wa mechi za ligi mbalimbali duniani.",
+    "highlights.loading": "Inapakia vivutio vya hivi punde…",
+    "highlights.empty": "Hakuna vivutio vinavyolingana na kichujio chako.",
+    "highlights.emptyLeague": "Hakuna klipu za ligi hii kwa sasa — jaribu ligi nyingine au rudi baada ya mechi zijazo.",
+    "highlights.live": "LIVE",
+    "highlights.play": "Cheza klipu",
+    "highlights.loadmore": "Pakia vivutio zaidi",
+    "highlights.loadingmore": "Inapakia zaidi…",
+    "highlights.feedsource": "Klipu na picha zinapakiwa kutoka Hyper highlights feed; video zinahifadhiwa na ESPN CDN.",
+    "highlights.espnsource": "Mechi zilizomalizika kutoka ESPN; klipu zinachezwa kutoka njia rasmi za watangazaji.",
+    "highlights.samplesource": "Klipu za mfano — vivutio vya moja kwa moja havipatikani kwa sasa.",
     "home.newstitle": "Habari Mpya za Soka",
     "home.newssub": "Habari zinazochipuka, tetesi za uhamisho na ripoti za mechi",
     "home.newsall": "Tazama Habari Zote →",
@@ -352,7 +373,8 @@ sw: {
     "video.openYoutube": "Tazama kwenye YouTube ↗",
     "video.searchYoutube": "Tafuta video za mechi hii kwenye YouTube ↗",
     "video.openEspn": "Tazama kwenye ESPN ↗",
-    "video.openLink": "Fungua ukurasa wa klipu ↗"
+    "video.openLink": "Fungua ukurasa wa klipu ↗",
+    "video.mediaerror": "Faili la video la klipu hii halikuweza kupakiwa hapa. Tumia kiungo hapa chini kutazama kwenye ukurasa wa mtangazaji."
 }};
 
 function t(key) {

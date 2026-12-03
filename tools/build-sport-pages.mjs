@@ -9,13 +9,13 @@
    to be folders — /tennis/ — and those addresses are kept as tiny redirect stubs,
    <slug>/index.html, so old links and bookmarks still land on the right page.)
 
-   Every page is index.html with exactly these differences (so the dashboard —
-   functionality, display, layout — is identical to the home page):
+   Every page is generated from index.html and shares its dashboard layout and
+   functionality. Sport-specific document differences are:
      - <title>, meta description/keywords/robots, canonical, Open Graph and
        Twitter tags for that sport
      - the visually-hidden sport heading + summary
-     - that sport's tab pre-selected in the markup (app.js also derives the sport
-       from the URL on boot, so this only avoids a flash before the script runs)
+     - a sport-specific hero and preselected sport tab
+     - the Home item is not marked active in the global nav
      - a WebPage JSON-LD node
    The sport → URL mapping, titles and descriptions live in sport-pages.js.
 
@@ -94,9 +94,14 @@ export function renderSportPage(indexHtml, page) {
             'sport-hero sub');
     }
 
-    // Pre-select this sport's tab in the markup. These are real links rather than
-    // button-only controls, so every sport page still opens when JavaScript is
-    // unavailable (and can be opened in a new tab or copied by a crawler).
+    // A generated sport document is not the Home page, so don't keep Home
+    // highlighted in the global nav. Pre-select the sport's tab below; those
+    // anchors point at real files and work even without JavaScript.
+    h = replaceOnce(h,
+        /<a href="index\.html" class="nav-link active" id="nav-home" data-i18n="nav\.home">Home<\/a>/,
+        '<a href="index.html" class="nav-link" id="nav-home" data-i18n="nav.home">Home</a>',
+        'inactive Home nav link');
+
     const allTab = '<a class="sport-tab active" href="index.html" data-sport="all">';
     h = replaceOnce(h, new RegExp(escapeRegExp(allTab)), '<a class="sport-tab" href="index.html" data-sport="all">', 'active "all" tab');
     const href = page.slug ? `${page.slug}.html` : 'index.html';

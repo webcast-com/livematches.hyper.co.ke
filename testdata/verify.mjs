@@ -1274,6 +1274,20 @@ check('sport-pages.js path helpers round-trip every sport', () => {
     assert(SportPages.sportForPath('/table/eng.1/') === 'all' && SportPages.sportForPath('/report/123/') === 'all', 'nested pages must not be mistaken for sport pages');
 });
 
+check('sport tabs load their own documents instead of only changing the homepage URL', () => {
+    const app = readText('../app.js');
+    assert(!app.includes('selectSport(') && !app.includes('syncSportUrl('),
+        'sport-tab clicks must not be handled as a pushState-only view switch');
+    assert(!app.includes('navHome.addEventListener'), 'the Home link must perform normal document navigation');
+    for (const p of SportPages.pages.filter((x) => x.slug)) {
+        const html = readText(`../${p.slug}.html`);
+        assert(html.includes(`<a class="sport-tab active" href="${p.slug}.html" data-sport="${p.sport}">`),
+            `${p.sport} tab must point to its own ${p.slug}.html document`);
+        assert(html.includes(`<link rel="canonical" href="${SportPages.urlFor(p.sport)}">`),
+            `${p.sport} document must have its own canonical URL`);
+    }
+});
+
 check('a slug never shadows a folder that already holds something else', () => {
     for (const p of SportPages.pages.filter((x) => x.slug)) {
         assert(!['table', 'report', 'preview', 'testdata', 'tools', '.github'].includes(p.slug), `slug "${p.slug}" collides with an existing folder`);
@@ -1284,7 +1298,7 @@ check('a slug never shadows a folder that already holds something else', () => {
     }
 });
 
-check('every sport page is generated, current, and identical to index.html apart from its head + hidden heading + active tab', () => {
+check('every sport page is generated from the shared dashboard with sport-specific head, hero and tab state', () => {
     const index = readText('../index.html');
     for (const p of SportPages.pages.filter((x) => x.slug)) {
         const file = path.join(ROOT, p.slug + '.html');
@@ -1296,12 +1310,14 @@ check('every sport page is generated, current, and identical to index.html apart
         const tabHref = p.slug ? `${p.slug}.html` : 'index.html';
         assert(html.includes(`<a class="sport-tab active" href="${tabHref}" data-sport="${p.sport}">`), `${p.slug}: its tab is not pre-selected`);
         assert((html.match(/class="sport-tab active"/g) || []).length === 1, `${p.slug}: exactly one sport tab must be active`);
+        assert(!/class="nav-link active" id="nav-home"/.test(html), `${p.slug}: Home must not appear active on a sport page`);
         assert(!/<base[\s>]/.test(html), `${p.slug}: no <base> — the page must resolve its assets relative to itself (works from any path or file://)`);
         assert(p.covered ? !html.includes('noindex') : html.includes('content="noindex, follow"'), `${p.slug}: robots meta does not match the covered flag`);
         // Body equality: everything from the app container down, minus the three intended edits.
         const body = (h) => h.slice(h.indexOf('<body>'))
             .replace(/<h2 id="sport-page-heading">[^<]*<\/h2>/, '').replace(/<p id="sport-page-blurb">[^<]*<\/p>/, '')
             .replace(/class="sport-tab active"/, 'class="sport-tab"')
+            .replace(/class="nav-link active" id="nav-home"/, 'class="nav-link" id="nav-home"')
             // Build-time hero edits: index hides the hero shell; sport pages un-hide it
             // and the generator injects the per-sport background image inline.
             .replace(/(<section class="sport-hero" id="sport-hero") hidden/, '$1')
@@ -1419,7 +1435,12 @@ check('every sport with a hub has its leagues in ESPN_ENDPOINTS / LEAGUE_NAMES',
 
 check('non-football sports never fall back to football MOCK_NEWS / MOCK_HIGHLIGHTS', () => {
     assert(/scoped \? \[\] : MOCK_NEWS/.test(appSrc), 'renderNews must use an empty list for scoped sports');
-    assert(/isScopedSport\(currentSport\) \? \[\] : MOCK_HIGHLIGHTS/.test(appSrc), 'renderHighlights must not show football mock clips on other sports');
+    // Feed clips are for every sport; the football mock clips are still the
+    // football/worldwide simulation fallback only.
+    assert(/\(isScopedSport\(currentSport\) \? \[\] : MOCK_HIGHLIGHTS\)/.test(appSrc),
+        'renderHighlights must not show football mock clips on other sports');
+    assert(!/isScopedSport\(currentSport\) \? \[\] : MOCK_HIGHLIGHTS;/.test(appSrc.replace(/\(isScopedSport\(currentSport\) \? \[\] : MOCK_HIGHLIGHTS\)/, '')),
+        'the mock fallback must only be reachable when neither feed nor ESPN clips exist');
 });
 
 check('hub requests one day per request (ESPN rejects ?dates=FROM-TO ranges)', () => {
@@ -1449,6 +1470,517 @@ check('espnEventsOf() flattens tennis tournaments into match events and leaves o
 check('ticker speed is derived from the track width (px/s), not a fixed loop time', () => {
     assert(/function applyTickerSpeed\(/.test(appSrc) && /style\.animationDuration/.test(appSrc), 'renderTicker must set the marquee duration from its content width');
     assert(/TICKER_PX_PER_SEC\s*=\s*\d+/.test(appSrc), 'TICKER_PX_PER_SEC is missing');
+});
+
+/* ------------------------------------------------------- highlights feed */
+
+const highlightsSrc = readText('../highlights.js');
+const feedModuleSrc = readText('../highlights-feed.js');
+
+check('highlights i18n keys are present in en and sw', () => {
+    const ctx = vm.createContext({ window: {} });
+    vm.runInContext(readText('../i18n.js') + '; globalThis.__STR = STR;', ctx);
+    const required = ['highlights.loading', 'highlights.empty', 'highlights.emptyLeague',
+        'highlights.live', 'highlights.play', 'highlights.watch', 'highlights.loadmore',
+        'highlights.loadingmore', 'highlights.feedsource', 'highlights.espnsource',
+        'highlights.samplesource', 'video.mediaerror'];
+    for (const k of required) {
+        assert(ctx.__STR.en[k], `missing ${k} in STR.en`);
+        assert(ctx.__STR.sw[k], `missing ${k} in STR.sw`);
+    }
+    const enWatch = [...readText('../i18n.js').matchAll(/"highlights\.watch"/g)].length;
+    assert(enWatch === 2, `"highlights.watch" is defined ${enWatch}x — one per catalog`);
+});
+
+/* The hub must load even where a bare sandbox has no DOM: it only registers its
+   DOMContentLoaded handler, so the pure helpers can be exercised directly. Pin
+   the clock so relative-day assertions don't start saying "Yesterday" at UTC
+   midnight during a long-lived test fixture. */
+const FEED_TEST_NOW = Date.parse('2026-12-02T18:00:00.000Z');
+const FixedFeedDate = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [FEED_TEST_NOW])); }
+    static now() { return FEED_TEST_NOW; }
+};
+const feedCtx = vm.createContext({
+    window: {},
+    console,
+    Date: FixedFeedDate,
+    URL,
+    URLSearchParams,
+    AbortController,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+    document: { addEventListener: () => {} }
+});
+vm.runInContext(feedModuleSrc, feedCtx);
+vm.runInContext(highlightsSrc + `;Object.assign(globalThis, {
+    __normalize: normalizeFeedClip,
+    __merge: mergeFeedEntries,
+    __relativeDay: relativeDay,
+    __formatDuration: formatDuration,
+    __feedUrlFor: feedUrlFor,
+    __feedNextUrl: feedNextUrl,
+    __httpUrl: httpUrl,
+    __FEED_VERSION: HIGHLIGHTS_FEED.version
+});`, feedCtx);
+
+check('the highlights hub reads the public Hyper feed, versioned and cross-origin', () => {
+    assert(feedModuleSrc.includes('https://hyper.co.ke/api/highlights/feed'),
+        'the shared feed module no longer points at the public feed');
+    assert(highlightsSrc.includes('window.ScoreHubHighlightsFeed'),
+        'the hub must use the shared feed module');
+    assert(feedCtx.__FEED_VERSION === 1, 'the feed contract version must be 1');
+    const all = feedCtx.__feedUrlFor('All');
+    const epl = feedCtx.__feedUrlFor('EPL');
+    assert(all.startsWith('https://hyper.co.ke/api/highlights/feed?'), 'All must use the feed endpoint');
+    assert(!all.includes('league='), 'All must be the unfiltered feed');
+    assert(all.includes('limit=60') && all.includes('media=1'), 'All must ask for a full page with media');
+    assert(epl.includes('league=epl'), `EPL chip must query the catalog slug: ${epl}`);
+    assert(feedCtx.__feedUrlFor('NCAAM').includes('league=ncaam'), 'NCAA basketball chip must use its feed slug');
+    // links.next is followed only back to the feed endpoint itself.
+    assert(feedCtx.__feedNextUrl('https://hyper.co.ke/api/highlights/feed?limit=60&offset=60')
+        === 'https://hyper.co.ke/api/highlights/feed?limit=60&offset=60', 'same-origin next link');
+    assert(feedCtx.__feedNextUrl('https://evil.example/api/highlights/feed?offset=60') === null,
+        'an off-site next link must never be followed');
+    assert(feedCtx.__feedNextUrl('javascript:alert(1)') === null, 'a script URL is not a next link');
+});
+
+check('homepage sport scoping only uses All for explicit All / worldwide tabs', async () => {
+    const feed = feedCtx.window.ScoreHubHighlightsFeed;
+    assert(feed.SPORT_LEAGUES.all === null && feed.SPORT_LEAGUES.worldwide === null,
+        'All and worldwide are the only explicit unfiltered sport mappings');
+    assert(feed.SPORT_LEAGUES.football.includes('EPL') && feed.SPORT_LEAGUES.basketball.includes('NBA'),
+        'covered sport tabs keep their competition mappings');
+    let requests = 0;
+    const originalFetch = feedCtx.fetch;
+    feedCtx.fetch = async () => { requests++; return { ok: true, status: 200, json: async () => ({ version: 1, clips: [] }) }; };
+    const tennis = await feed.loadForSport('tennis');
+    const baseball = await feed.loadForSport('baseball');
+    const formula1 = await feed.loadForSport('f1');
+    const rugby = await feed.loadForSport('rugby');
+    assert([tennis, baseball, formula1, rugby].every((rows) => Array.isArray(rows) && rows.length === 0),
+        'unmapped tabs return an empty list instead of unrelated feed clips');
+    assert(requests === 0, 'unmapped sports must not make an unfiltered feed request');
+    feedCtx.fetch = originalFetch;
+});
+
+check('feed rows normalise into playable cards (match + league), with fallbacks', () => {
+    const feed = readJSON('highlights-feed.sample.json');
+    assert(feed.version === 1 && Array.isArray(feed.clips), 'sample feed must be a v1 envelope');
+    const items = feed.clips.map(feedCtx.__normalize).filter(Boolean);
+    assert(items.length === 4, `expected all four sample rows, got ${items.length}`);
+
+    const match = items[0];
+    assert(match.kind === 'match' && match.id === 'match:50661052', 'match rows are namespaced by kind');
+    assert(match.leagueCode === 'NBA' && match.homeTeam === 'Portland Trail Blazers', 'match metadata');
+    assert(match.mp4.endsWith('.mp4') && match.playable === true, 'the stored MP4 is what the card plays');
+    assert(match.duration === 66 && feedCtx.__formatDuration(66) === '1:06', 'duration is carried and formatted');
+    assert(match.image.endsWith('.jpg'), 'the clip thumbnail beats a crest');
+    assert(match.time === 'Today', `startAt drives the relative day, got ${match.time}`);
+
+    const epl = items[1];
+    assert(epl.leagueCode === 'EPL', 'soccer clips map to their page chip code');
+    assert(epl.imageIsCrest === false && epl.image === 'icon-512.png', 'no thumbnail and no logo falls back to the app icon');
+
+    const noMedia = items[2];
+    assert(noMedia.playable === false && !noMedia.mp4, 'a clip with no rendition is not marked playable');
+    assert(noMedia.imageIsCrest === true && noMedia.image.includes('/86.png'), 'a clip without a thumbnail uses the home crest');
+
+    const league = items[3];
+    assert(league.kind === 'league' && league.clipId === '50661052', 'league video rows keep their clip id');
+    assert(league.mp4.endsWith('.mp4'), 'media=1 rendition is read off the league row');
+    assert(league.homeTeam === '' && league.awayTeam === '', 'league video has no fixture');
+
+    // Junk rows are dropped, not rendered as broken cards.
+    assert(feedCtx.__normalize(null) === null, 'null row');
+    assert(feedCtx.__normalize({ kind: 'match', id: 'x' }) === null, 'a row with no title is dropped');
+    assert(feedCtx.__normalize({ kind: 'unknown', id: 'x', title: 'y' }) === null, 'an unknown kind is dropped');
+    assert(feedCtx.__normalize({ kind: 'match', id: 'x', title: 'y', page: 'javascript:alert(1)', mp4: 'javascript:alert(2)' }).page === null,
+        'a hostile page URL is not carried into an href');
+});
+
+check('feed pages keep the feed order and de-duplicate by clip id', () => {
+    const feed = readJSON('highlights-feed.sample.json');
+    const first = feed.clips.map(feedCtx.__normalize).filter(Boolean);
+    const page2 = JSON.parse(JSON.stringify(first));
+    page2[0].id = 'match:50661052'; // same clip on the next page
+    page2[1].id = 'match:second-page';
+    const merged = feedCtx.__merge([{ items: first }, { items: page2 }]);
+    assert(merged.length === 5, `expected 5 unique clips, got ${merged.length}`);
+    assert(merged[0].id === 'match:50661052', 'the feed answers newest-first, so its order is kept');
+    assert(merged[3].id === 'league:espn-video-nba-50661052', 'the first page keeps its own order');
+    assert(merged[4].id === 'match:second-page', 'new clips from a later page append after page one');
+    assert(merged.filter((c) => c.id === 'match:50661052').length === 1, 'the repeated clip is shown once');
+});
+
+check('highlights.html wires the chips, load-more control and feed attribution', () => {
+    const html = readText('../highlights.html');
+    const codes = [...html.matchAll(/data-league="([^"]+)"/g)].map((m) => m[1]);
+    for (const code of ['All', 'EPL', 'LaLiga', 'SerieA', 'Bundesliga', 'Ligue1', 'UCL', 'MLS', 'NBA', 'NFL', 'NHL', 'NCAAM', 'NCAAW']) {
+        assert(codes.includes(code), `highlights.html is missing the ${code} chip`);
+    }
+    assert(html.includes('id="highlights-more"'), 'load-more button is missing');
+    assert(html.includes('id="highlights-source"'), 'feed attribution line is missing');
+    assert(/<script src="videoplayer\.js" defer><\/script>/.test(html), 'highlights.html must load videoplayer.js');
+    assert(html.includes('<script src="highlights-feed.js" defer></script>'), 'highlights.html must load the shared feed module');
+    assert(html.indexOf('highlights-feed.js') < html.indexOf('highlights.js'), 'the feed module must load before highlights.js');
+});
+
+check('the in-page player plays the feed MP4/HLS rendition and rejects hostile URLs', () => {
+    const ctx = vm.createContext({ window: {}, console, URL });
+    vm.runInContext(readText('../videoplayer.js'), ctx);
+    const VP = ctx.window.VideoPlayer;
+    assert(VP && typeof VP.mediaUrl === 'function', 'VideoPlayer.mediaUrl is missing');
+    assert(VP.mediaUrl('https://espnmedia-cdn.akamaized.net/a.mp4') === 'https://espnmedia-cdn.akamaized.net/a.mp4', 'a CDN address is accepted');
+    assert(VP.mediaUrl('javascript:alert(1)') === null, 'script URLs are refused');
+    assert(VP.mediaUrl('/relative.mp4') === null, 'relative URLs are refused');
+    assert(VP.mediaUrl('') === null && VP.mediaUrl(null) === null, 'empty media is refused');
+});
+
+
+check('the in-page player mounts a direct <video> and survives a single failed source', () => {
+    /* Small DOM shim: the player builds its modal lazily and the direct-media
+       path creates real <video>/<source> nodes, so it needs createElement. */
+    const make = (tag) => ({
+        tagName: String(tag).toUpperCase(), children: [], attrs: {}, listeners: {}, style: {}, dataset: {},
+        classList: { add() {}, remove() {}, contains: () => false },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        appendChild(c) { this.children.push(c); c.parent = this; return c; },
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        querySelector(sel) {
+            const all = (function walk(n) { return n.children.flatMap((c) => [c, ...walk(c)]); })(this);
+            if (sel.startsWith('#')) return all.find((c) => c.id === sel.slice(1)) || null;
+            if (sel.startsWith('.')) return all.find((c) => String(c.className).split(/\s+/).includes(sel.slice(1))) || null;
+            return all.find((c) => c.tagName === sel.toUpperCase()) || null;
+        },
+        focus() {}, pause() {},
+        set innerHTML(v) {
+            this._html = String(v);
+            this.children = [];
+            if (!v) return;
+            // Enough of an HTML reader for the modal's fixed template.
+            const re = /<([a-z0-9]+)\b([^>]*)>/gi;
+            let m;
+            while ((m = re.exec(String(v)))) {
+                const child = make(m[1]);
+                for (const a of m[2].matchAll(/([a-z-]+)="([^"]*)"/gi)) {
+                    if (a[1] === 'class') child.className = a[2];
+                    else child.setAttribute(a[1], a[2]);
+                }
+                this.appendChild(child);
+            }
+        },
+        get innerHTML() { return this._html || ''; },
+        set className(v) { this.attrs.class = v; }, get className() { return this.attrs.class || ''; },
+        set textContent(v) { this._text = v; }, get textContent() { return this._text || ''; },
+        set id(v) { this.attrs.id = v; }, get id() { return this.attrs.id; },
+        set href(v) { this.attrs.href = v; }, get href() { return this.attrs.href; },
+        set target(v) { this.attrs.target = v; }, get target() { return this.attrs.target; },
+        set rel(v) { this.attrs.rel = v; }, get rel() { return this.attrs.rel; }
+    });
+    const document = {
+        body: make('body'), documentElement: make('html'), activeElement: null,
+        createElement: make, addEventListener() {},
+        querySelector: () => null, querySelectorAll: () => []
+    };
+    const ctx = vm.createContext({ window: {}, document, console, URL });
+    vm.runInContext(readText('../videoplayer.js'), ctx);
+    const VP = ctx.window.VideoPlayer;
+
+    VP.open({
+        title: 'Clip', meta: 'NBA', image: 'https://img/p.jpg',
+        mp4: 'https://cdn/a.mp4', hls: 'https://cdn/a.m3u8',
+        externalUrl: 'https://www.espn.com/video/clip/_/id/50661052', externalLabel: 'Watch on ESPN'
+    });
+    const overlay = document.body.children[0];
+    assert(overlay && overlay.id === 'video-modal', 'the modal must be built');
+    const all = (function walk(n) { return n.children.flatMap((c) => [c, ...walk(c)]); })(overlay);
+    const video = all.find((c) => c.tagName === 'VIDEO');
+    assert(video, 'an MP4/HLS clip must mount a <video> element');
+    assert(video.getAttribute('controls') !== null && video.getAttribute('preload') === 'metadata', 'controls + metadata preload');
+    assert(video.getAttribute('poster') === 'https://img/p.jpg', 'the feed thumbnail is the poster');
+    const sources = video.children.filter((c) => c.tagName === 'SOURCE');
+    assert(sources.length === 2, `expected mp4 + hls sources, got ${sources.length}`);
+    assert(sources[0].getAttribute('src') === 'https://cdn/a.mp4' && sources[1].getAttribute('src') === 'https://cdn/a.m3u8', 'source order');
+
+    // One rendition failing must not kill the player: the browser can still use
+    // the other. Only the last failure falls back to the labelled link.
+    sources[0].listeners.error.forEach((fn) => fn({}));
+    assert(video.parent && video.parent.children.includes(video), 'one failed source must not remove the player');
+    sources[1].listeners.error.forEach((fn) => fn({}));
+    assert(!video.parent.children.includes(video), 'the player gives way once every source has failed');
+    assert(video.parent.innerHTML.includes('could not be loaded'), 'and says why');
+
+    // The modal's external link is the clip's own page.
+    const link = all.find((c) => c.tagName === 'A');
+    assert(link && link.href === 'https://www.espn.com/video/clip/_/id/50661052', 'the external action points at the clip page');
+});
+
+/* ------------------------------------------------- homepage highlight strip */
+
+/* The homepage strip used to render ESPN news cards, most of which had no
+   embeddable clip, and simulation mocks that linked to a YouTube search. It
+   now reads the same Hyper feed as the hub, so every card carries the stored
+   MP4/HLS and opens the in-page player. The checks below run the real
+   renderHighlights() from app.js against a small DOM shim. */
+const homeClip = (over = {}) => ({
+    kind: 'match',
+    id: 'match:50661052',
+    clipId: '50661052',
+    title: 'Short-handed Timberwolves take down Trail Blazers',
+    league: 'nba',
+    leagueCode: 'NBA',
+    leagueName: 'National Basketball Association',
+    homeTeam: 'Portland Trail Blazers',
+    awayTeam: 'Minnesota Timberwolves',
+    time: 'Today',
+    date: '2026-12-02T04:00:00.000Z',
+    image: 'https://espnmedia-cdn.akamaized.net/espn/media/common/wsc/2026/1202/a.jpg',
+    duration: 66,
+    mp4: 'https://espnmedia-cdn.akamaized.net/espn/media/16x9/wsc/2026/1202/a.mp4',
+    hls: 'https://cmp-espn.media.dssott.com/opp/hls/espn/wsc/2026/1202/a/playlist.m3u8',
+    page: 'https://www.espn.com/video/clip/_/id/50661052',
+    fromFeed: true,
+    isSample: false,
+    ...over
+});
+
+function homeHighlightsHarness() {
+    const appText = readText('../app.js');
+    const start = appText.indexOf('// Highlights: the public Hyper highlights feed first');
+    const end = appText.indexOf('// Enable mouse-drag horizontal scrolling', start);
+    assert(start > 0 && end > start, 'homepage highlights section not found');
+
+    const make = (tag) => {
+        const el = {
+            tagName: String(tag).toUpperCase(), children: [], attrs: {}, listeners: {},
+            style: {}, dataset: {}, classes: new Set(), hidden: false,
+            classList: {
+                add: (...c) => c.forEach((x) => el.classes.add(x)),
+                remove: (...c) => c.forEach((x) => el.classes.delete(x)),
+                contains: (c) => el.classes.has(c)
+            },
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; },
+            appendChild(c) { this.children.push(c); c.parent = this; return c; },
+            addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+            removeEventListener() {},
+            focus() {},
+            set innerHTML(v) { this._html = String(v); this.children = []; },
+            get innerHTML() { return this._html || ''; },
+            set textContent(v) { this._text = String(v); },
+            get textContent() { return this._text || ''; },
+            set className(v) { this.classes = new Set(String(v).split(/\s+/).filter(Boolean)); },
+            get className() { return [...this.classes].join(' '); },
+            set id(v) { this.attrs.id = v; }, get id() { return this.attrs.id; },
+            set href(v) { this.attrs.href = v; }, get href() { return this.attrs.href; },
+            set target(v) { this.attrs.target = v; }, get target() { return this.attrs.target; },
+            set rel(v) { this.attrs.rel = v; }, get rel() { return this.attrs.rel; }
+        };
+        return el;
+    };
+
+    const strip = make('section');
+    const track = make('div');
+    strip.id = 'highlights-strip';
+    track.id = 'highlights-track';
+    track.dataset = {};
+    const opened = [];
+    const fetchCalls = [];
+
+    const ctx = vm.createContext({
+        window: {},
+        console,
+        URL,
+        URLSearchParams,
+        setTimeout: (fn) => { if (typeof fn === 'function') fn(); return 0; },
+        clearTimeout: () => {},
+        document: {
+            getElementById: (id) => (id === 'highlights-strip' ? strip : id === 'highlights-track' ? track : null),
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            documentElement: make('html'),
+            createElement: make
+        },
+        localStorage: { getItem: () => null, setItem: () => {} },
+        sessionStorage: { getItem: () => null, setItem: () => {} },
+        fetch: async (url) => { fetchCalls.push(String(url)); return { ok: false, status: 503, json: async () => ({}) }; },
+        LEAGUE_NAMES: { 'basketball/nba': { code: 'NBA', name: 'NBA' } },
+        MOCK_HIGHLIGHTS: [{ id: 'mock-football', title: 'Football mock clip', category: 'Football', link: 'https://example.com/football-mock' }],
+        SPORT_NEWS_FEEDS: {},
+        isScopedSport: (sport) => !['all', 'worldwide', 'football'].includes(sport),
+        sportDisplayName: (s) => s,
+        pickNewsCategory: () => 'Sport',
+        timeAgoString: () => 'Today',
+        articleIsVideo: () => false,
+        byPublishedDesc: () => 0,
+        escHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'),
+        thumbBgStyle: () => 'background-image: none;',
+        fetchESPNPath: async () => { throw new Error('not used'); },
+        updateHighlightsSEO: () => {},
+        initHighlightsDrag: () => {},
+        t: (k) => k
+    });
+    ctx.window = ctx;
+    ctx.VideoPlayer = {
+        open: (opts) => opened.push(opts),
+        sourcesOf: () => ({ youtubeId: null, espnClipId: null, thumbnail: null })
+    };
+    // The shared feed module, evaluated in the same context as the app code.
+    vm.runInContext(feedModuleSrc, ctx);
+    vm.runInContext(appText.slice(start, end) + `;Object.assign(globalThis, {
+        __render: renderHighlights,
+        __loadFeed: loadFeedHighlights,
+        __playback: highlightPlayback,
+        __setFeed: (items, sport) => { feedHighlights = items; feedHighlightsAt = Date.now(); feedHighlightsSport = sport; },
+        __setLive: (items) => { liveHighlights = items; liveHighlightsAt = Date.now(); },
+        __setMode: (v) => { isApiMode = v; },
+        __setSport: (v) => { currentSport = v; },
+        __state: () => ({ feedHighlights, feedHighlightsSport, liveHighlights, currentSport, isApiMode })
+    });`, ctx);
+
+    return { ctx, strip, track, opened, fetchCalls };
+}
+
+check('the homepage strip loads clips from the Hyper feed for the open sport tab', async () => {
+    const { ctx } = homeHighlightsHarness();
+    const asked = [];
+    ctx.ScoreHubHighlightsFeed.loadForSport = async (sport) => {
+        asked.push(sport);
+        return [homeClip()];
+    };
+    vm.runInContext('__setMode(true); __setSport("basketball")', ctx);
+    const items = await ctx.__loadFeed(false, 'basketball');
+    assert(asked.length === 1 && asked[0] === 'basketball', 'the open sport tab is passed to the feed');
+    assert(Array.isArray(items) && items.length === 1 && items[0].mp4.endsWith('.mp4'), 'feed clips are returned');
+    assert(ctx.__state().feedHighlightsSport === 'basketball', 'the sport is cached with the clips');
+    // Cached: a second call inside the TTL does not hit the feed again.
+    await ctx.__loadFeed(false, 'basketball');
+    assert(asked.length === 1, 'the cached feed result must not be re-fetched');
+    // A stale sport guard: switching tabs mid-flight must not cache under the new tab.
+    let resolve; const slow = new Promise((r) => { resolve = r; });
+    ctx.ScoreHubHighlightsFeed.loadForSport = () => slow;
+    const pending = ctx.__loadFeed(true, 'nfl');
+    vm.runInContext('__setSport("football")', ctx);
+    resolve([homeClip({ id: 'match:nfl' })]);
+    assert(await pending === null, 'a response for a tab the user left is discarded');
+    assert(ctx.__state().feedHighlightsSport === 'basketball', 'and never cached under the current tab');
+});
+
+check('homepage cards render the feed clip and play it in the in-page modal', () => {
+    const { ctx, strip, track, opened } = homeHighlightsHarness();
+    vm.runInContext('__setMode(true); __setSport("basketball")', ctx);
+    ctx.__setFeed([homeClip(), homeClip({
+        id: 'match:2', title: 'Second clip', mp4: null, hls: null,
+        page: 'https://www.espn.com/video/clip/_/id/50661053'
+    })], 'basketball');
+    ctx.__render();
+
+    assert(strip.hidden === false, 'the strip is shown when clips exist');
+    assert(track.children.length === 2, `expected 2 cards, got ${track.children.length}`);
+    const first = track.children[0];
+    assert(first.className.includes('highlight-card'), 'the card keeps its strip styling');
+    assert(first.href === 'https://www.espn.com/video/clip/_/id/50661052', 'the card links to the clip page');
+    assert(first.innerHTML.includes('highlight-duration') && first.innerHTML.includes('1:06'), 'the duration badge is shown');
+    assert(first.innerHTML.includes('National Basketball Association'), 'the league label comes from the feed');
+
+    let prevented = false;
+    first.listeners.click.forEach((fn) => fn({ preventDefault: () => { prevented = true; } }));
+    assert(prevented, 'the card click must not navigate away');
+    assert(opened.length === 1, 'clicking a card opens the in-page player');
+    assert(opened[0].mp4.endsWith('.mp4') && opened[0].hls.includes('playlist.m3u8'), 'the stored MP4/HLS is what plays');
+    assert(opened[0].title.includes('Timberwolves'), 'the clip title reaches the player');
+    assert(opened[0].externalUrl === 'https://www.espn.com/video/clip/_/id/50661052', 'and the clip page is the escape hatch');
+
+    // A clip without renditions is a plain, safe external link — it should
+    // not open an empty player or turn a dead card into a click trap.
+    const second = track.children[1];
+    assert(second.href === 'https://www.espn.com/video/clip/_/id/50661053', 'a non-playable clip keeps its own page as fallback');
+    assert(second.target === '_blank' && second.rel === 'noopener', 'the external fallback opens safely');
+    assert(!second.listeners.click || second.listeners.click.length === 0, 'non-playable cards are not intercepted');
+    assert(opened.length === 1, 'only the MP4/HLS card opened the in-page player');
+
+    // The feed is external data: league, title and time must be escaped before
+    // inserting them into the card template.
+    ctx.__setFeed([homeClip({
+        leagueName: 'NBA <img src=x onerror=alert(1)>',
+        title: '<b>Hostile & title</b>',
+        time: 'Today <script>alert(1)</script>'
+    })], 'basketball');
+    ctx.__render();
+    const hostile = track.children[0].innerHTML;
+    assert(hostile.includes('NBA &lt;img src=x onerror=alert(1)&gt;'), 'the feed league label is HTML-escaped');
+    assert(hostile.includes('&lt;b&gt;Hostile &amp; title&lt;/b&gt;'), 'the feed title is HTML-escaped');
+    assert(hostile.includes('Today &lt;script&gt;alert(1)&lt;/script&gt;'), 'the feed time is HTML-escaped');
+    assert(!hostile.includes('<script>') && !hostile.includes('<img'), 'feed text cannot inject HTML elements');
+
+    ctx.__setFeed(Array.from({ length: 13 }, (_, i) => homeClip({ id: `match:${i}`, title: `Clip ${i}` })), 'basketball');
+    ctx.__render();
+    assert(track.children.length === 12, 'the homepage teaser is capped at twelve clips');
+
+    ctx.__setFeed([homeClip({ id: 'match:unsafe', mp4: null, hls: null, page: 'javascript:alert(1)' })], 'basketball');
+    ctx.__render();
+    const safeFallback = track.children[0];
+    assert(safeFallback.href.startsWith('https://www.youtube.com/results?search_query='),
+        'an unsafe feed URL falls back to the safe YouTube search page');
+    assert(safeFallback.target === '_blank' && safeFallback.rel === 'noopener',
+        'even the fallback link remains isolated from the opener');
+});
+
+check('the homepage prefers feed clips, then ESPN, then football mocks', () => {
+    const { ctx, track, strip } = homeHighlightsHarness();
+    vm.runInContext('__setMode(true); __setSport("all")', ctx);
+    ctx.__setFeed([homeClip()], 'all');
+    ctx.__setLive([{ id: 'espn-1', title: 'ESPN clip', link: 'https://www.espn.com/video/clip/_/id/44123456', raw: {} }]);
+    ctx.__render();
+    assert(track.children.length === 1 && track.children[0].innerHTML.includes('Timberwolves'),
+        'feed clips win over ESPN news clips');
+
+    ctx.__setFeed(null, null);
+    ctx.__render();
+    assert(track.children.length === 1 && track.children[0].innerHTML.includes('ESPN clip'),
+        'ESPN clips are the second source');
+
+    ctx.__setLive(null);
+    vm.runInContext('__setSport("rugby")', ctx);
+    ctx.__render();
+    assert(strip.hidden === true, 'a scoped sport with no clips hides the strip rather than showing football mocks');
+
+    // Simulation mode uses its own football mock fallback, never the live feed.
+    vm.runInContext('__setMode(false); __setSport("all")', ctx);
+    ctx.__setFeed([homeClip()], 'all');
+    ctx.__render();
+    assert(track.children.length === 1 && track.children[0].innerHTML.includes('Football mock clip'),
+        'simulation mode renders its mock fallback instead of the live feed');
+});
+
+check('the homepage highlight strip keeps drag-to-scroll and swipe click suppression', () => {
+    const dragStart = appSrc.indexOf('function initHighlightsDrag()');
+    const dragEnd = appSrc.indexOf('/* ---------- SPORT HUB', dragStart);
+    assert(dragStart >= 0 && dragEnd > dragStart, 'the drag-to-scroll handler is missing');
+    const dragSrc = appSrc.slice(dragStart, dragEnd);
+    assert(dragSrc.includes('track.addEventListener("mousedown"'), 'mouse drag must start on the strip');
+    assert(dragSrc.includes('window.addEventListener("mousemove"'), 'mouse movement must scroll the strip');
+    assert(dragSrc.includes('window.addEventListener("mouseup"'), 'mouse release must end the drag');
+    assert(dragSrc.includes('track.dataset.suppressClick = "1"'), 'a swipe must suppress the following click');
+    assert(/if \(track\.dataset\.suppressClick === "1"\)/.test(dragSrc), 'the drag-suppression listener must keep a swipe from opening a clip');
+    assert(/function renderHighlights\(\)[\s\S]*?initHighlightsDrag\(\);/.test(appSrc), 'rendering the strip must keep drag handling initialized');
+});
+
+check('the homepage and hub share one feed module, loaded before both app scripts', () => {
+    const home = readText('../index.html');
+    const hub = readText('../highlights.html');
+    assert(/<script src="highlights-feed\.js" defer><\/script>/.test(home), 'index.html must load the feed module');
+    assert(home.indexOf('highlights-feed.js') < home.indexOf('src="app.js"'), 'the feed module must load before app.js');
+    assert(/<script src="highlights-feed\.js" defer><\/script>/.test(hub), 'the hub must load the same module');
+    assert(hub.indexOf('highlights-feed.js') < hub.indexOf('highlights.js'), 'the feed module must load before highlights.js');
+    assert(readText('../sw.js').includes("'highlights-feed.js'"), 'the shared module must be precached for offline');
+    assert(appSrc.includes('ScoreHubHighlightsFeed'), 'app.js must use the shared feed module');
+    assert(readText('../highlights.js').includes('window.ScoreHubHighlightsFeed'), 'the hub must use the shared feed module');
 });
 
 /* ------------------------------------------------------------------ report */
