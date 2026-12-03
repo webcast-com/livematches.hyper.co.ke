@@ -1,13 +1,22 @@
 /* On-site story view — renders a news-feed article (passed via
    sessionStorage) with hero art, club crests, a live event scorecard and
    related stories, all without leaving ScoreHub. Pure helpers (storyTeams,
-   storyEvent, storyLeagueCode, storyLeagueSlug, storyURL, storyImage,
+   storyEvent, storyLeagueCode, storyFeedPath, storyURL, storyImage,
    relatedPick, esc, formatStoryDate) are top-level and side-effect free
    for testability. */
 
-const STORY_SLUGS = {
-    EPL: "eng.1", LaLiga: "esp.1", SerieA: "ita.1",
-    Bundesliga: "ger.1", Ligue1: "fra.1", UCL: "uefa.champions"
+const STORY_FEED_PATHS = {
+    EPL: "soccer/eng.1", LaLiga: "soccer/esp.1", SerieA: "soccer/ita.1",
+    Bundesliga: "soccer/ger.1", Ligue1: "soccer/fra.1", UCL: "soccer/uefa.champions",
+    MLS: "soccer/usa.1", LigaMX: "soccer/mex.1",
+    NFL: "football/nfl", NBA: "basketball/nba", WNBA: "basketball/wnba",
+    NCAAM: "basketball/mens-college-basketball", ATP: "tennis/atp", WTA: "tennis/wta",
+    MLB: "baseball/mlb", NHL: "hockey/nhl", F1: "racing/f1"
+};
+const STORY_SPORT_PAGES = {
+    football: "football.html", nfl: "nfl.html", basketball: "basketball.html",
+    tennis: "tennis.html", baseball: "baseball.html", icehockey: "ice-hockey.html",
+    f1: "formula-1.html"
 };
 
 function esc(s) {
@@ -21,26 +30,32 @@ function storyTeams(a) {
         .filter((c) => c.type === "team" && c.team && c.team.id)
         .map((c) => ({
             abbr: c.team.abbreviation || c.description || "",
-            id: c.team.id
+            id: c.team.id,
+            logo: (Array.isArray(c.team.logos) && c.team.logos[0] && c.team.logos[0].href)
+                || c.team.logo || ""
         }))
         .slice(0, 4);
 }
 
-function storyTeamLogoURL(id) {
-    return `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png`;
+function storyTeamLogoURL(id, feedPath) {
+    const sportPath = typeof feedPath === "string" && Object.values(STORY_FEED_PATHS).includes(feedPath)
+        ? feedPath.split("/")[0]
+        : "soccer";
+    return `https://a.espncdn.com/i/teamlogos/${sportPath}/500/${id}.png`;
 }
 
 function storyEvent(a) {
     const cats = (a && a.categories) || [];
     for (const c of cats) {
         if (c.type === "event" && c.eventId) {
-            return { id: String(c.eventId), league: (c.event && c.event.league) || "" };
+            return { id: String(c.eventId), feedPath: storyFeedPath(a) };
         }
     }
     return null;
 }
 
 function storyLeagueCode(a) {
+    if (a && typeof a.scorehubLeagueCode === "string" && a.scorehubLeagueCode) return a.scorehubLeagueCode;
     const cats = (a && a.categories) || [];
     for (const c of cats) {
         if (c.type === "league" && c.leagueId !== 600) {
@@ -57,8 +72,10 @@ function storyLeagueCode(a) {
     return "General";
 }
 
-function storyLeagueSlug(a) {
-    return STORY_SLUGS[storyLeagueCode(a)] || "eng.1";
+function storyFeedPath(a) {
+    const supplied = a && a.scorehubFeedPath;
+    if (typeof supplied === "string" && Object.values(STORY_FEED_PATHS).includes(supplied)) return supplied;
+    return STORY_FEED_PATHS[storyLeagueCode(a)] || STORY_FEED_PATHS.EPL;
 }
 
 function storyURL(a) {
@@ -111,14 +128,14 @@ function storyTeamLogo(team) {
     return "";
 }
 
-async function fetchStoryEvent(league, eventId, published) {
-    if (!league || !eventId) return null;
+async function fetchStoryEvent(feedPath, eventId, published) {
+    if (!feedPath || !eventId || !Object.values(STORY_FEED_PATHS).includes(feedPath)) return null;
     const pubDate = published && !isNaN(new Date(published).getTime()) ? new Date(published) : new Date();
     const base = storyYmd(pubDate);
     const days = [base, storyShiftYmd(base, -1), storyShiftYmd(base, 1)];
     for (const day of days) {
         try {
-            const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}&limit=100`);
+            const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${feedPath}/scoreboard?dates=${day}&limit=100`);
             if (!r.ok) continue;
             const j = await r.json();
             const ev = j && Array.isArray(j.events) && j.events.find((x) => String(x.id) === String(eventId));
@@ -159,16 +176,16 @@ let storyRelatedById = {};
 
 async function loadStoryEvent() {
     const slot = document.getElementById("story-event");
-    if (!slot || !slot.dataset.eventId || !slot.dataset.league) return;
-    const ev = await fetchStoryEvent(slot.dataset.league, slot.dataset.eventId, slot.dataset.published || "");
+    if (!slot || !slot.dataset.eventId || !slot.dataset.feedPath) return;
+    const ev = await fetchStoryEvent(slot.dataset.feedPath, slot.dataset.eventId, slot.dataset.published || "");
     if (ev) slot.innerHTML = eventCardHTML(ev);
 }
 
 async function loadStoryRelated() {
     const box = document.getElementById("story-related");
-    if (!box || !box.dataset.slug) return;
+    if (!box || !box.dataset.feedPath || !Object.values(STORY_FEED_PATHS).includes(box.dataset.feedPath)) return;
     try {
-        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${box.dataset.slug}/news?limit=20`);
+        const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${box.dataset.feedPath}/news?limit=20`);
         if (!r.ok) throw new Error("HTTP " + r.status);
         const j = await r.json();
         const mine = (box.dataset.teams || "").split(",").filter(Boolean);
@@ -178,7 +195,15 @@ async function loadStoryRelated() {
             return;
         }
         storyRelatedById = {};
-        picks.forEach((a) => { storyRelatedById[String(a.id)] = a; });
+        picks.forEach((a) => {
+            storyRelatedById[String(a.id)] = {
+                ...a,
+                scorehubSportCode: box.dataset.sportCode || "football",
+                scorehubSportName: box.dataset.sportName || "Football",
+                scorehubLeagueCode: box.dataset.leagueCode || "",
+                scorehubFeedPath: box.dataset.feedPath
+            };
+        });
         box.innerHTML = picks.map(relatedCardHTML).join("");
     } catch (e) {
         box.innerHTML = `<p class="loading-note">${t("story.relerr")}</p>`;
@@ -198,8 +223,12 @@ function bootStory() {
     // Declared before the SEO block below — referencing a later `const` from the
     // same scope throws (TDZ) and the catch would silently drop every SEO tag.
     const code = storyLeagueCode(art);
+    const sportCode = art.scorehubSportCode || "football";
+    const sportName = art.scorehubSportName || "Football";
+    const feedPath = storyFeedPath(art);
+    const sportPage = STORY_SPORT_PAGES[sportCode] || "football.html";
     try { 
-        const seoTitle = `${art.headline} | ${code} News | ScoreHub`;
+        const seoTitle = `${art.headline} | ${sportName} News | ScoreHub`;
         document.title = seoTitle;
         if (window.SEO) {
             const img = storyImage(art);
@@ -208,10 +237,10 @@ function bootStory() {
             SEO.setCanonical(window.location.href.split('?')[0] + '?id=' + encodeURIComponent(art.id || ''));
             SEO.setImage(img || '');
             SEO.setType('article');
-            SEO.setKeywords([code, 'football news', art.headline, 'ScoreHub'].concat(storyTeams(art).map(t=>t.abbr)));
+            SEO.setKeywords([code, `${sportName} news`, 'sports news', art.headline, 'ScoreHub'].concat(storyTeams(art).map(t=>t.abbr)));
             SEO.breadcrumb([
                 { name: 'Home', url: 'https://livematches.hyper.co.ke/' },
-                { name: code, url: `https://livematches.hyper.co.ke/standings.html?league=${storyLeagueSlug(art)}` },
+                { name: sportName, url: `https://livematches.hyper.co.ke/${sportPage}` },
                 { name: art.headline.slice(0,50), url: window.location.href.split('#')[0] }
             ]);
             SEO.newsArticle({
@@ -228,9 +257,10 @@ function bootStory() {
     const img = storyImage(art);
     const teams = storyTeams(art);
     const clubs = teams.length
-        ? `<span class="transfer-clubs">` + teams.map((t) =>
-            `<img src="${storyTeamLogoURL(t.id)}" alt="${esc(t.abbr)}" title="${esc(t.abbr)}" width="20" height="20" loading="lazy" decoding="async" onerror="this.remove()">`
-        ).join("") + `</span><span>${esc(teams.map((t) => t.abbr).join(" · "))}</span>`
+        ? `<span class="transfer-clubs">` + teams.map((t) => {
+            const logo = t.logo || storyTeamLogoURL(t.id, feedPath);
+            return `<img src="${esc(logo)}" alt="${esc(t.abbr)}" title="${esc(t.abbr)}" width="20" height="20" loading="lazy" decoding="async" onerror="this.remove()">`;
+        }).join("") + `</span><span>${esc(teams.map((t) => t.abbr).join(" · "))}</span>`
         : "";
     const evt = storyEvent(art);
     const lede = (art.description && art.description !== art.headline)
@@ -242,9 +272,9 @@ function bootStory() {
         + (img ? `<img class="story-hero" src="${esc(img)}" alt="" width="676" height="380" decoding="async" onerror="this.remove()">` : "")
         + lede
         + `<div class="story-meta">${clubs}</div>`
-        + (evt ? `<div id="story-event" data-event-id="${esc(evt.id)}" data-league="${esc(evt.league)}" data-published="${esc(art.published || "")}"></div>` : "")
+        + (evt ? `<div id="story-event" data-event-id="${esc(evt.id)}" data-feed-path="${esc(evt.feedPath)}" data-published="${esc(art.published || "")}"></div>` : "")
         + `<div class="pred-subrow"><h2 class="pred-sub">${t("story.related")}</h2></div>`
-        + `<div class="story-related" id="story-related" data-slug="${esc(storyLeagueSlug(art))}" data-current="${esc(String(art.id))}" data-teams="${esc(teams.map((t) => t.id).join(","))}"><p class="loading-note">${t("story.loadingrel")}</p></div>`
+        + `<div class="story-related" id="story-related" data-feed-path="${esc(feedPath)}" data-sport-code="${esc(sportCode)}" data-sport-name="${esc(sportName)}" data-league-code="${esc(code)}" data-current="${esc(String(art.id))}" data-teams="${esc(teams.map((t) => t.id).join(","))}"><p class="loading-note">${t("story.loadingrel")}</p></div>`
         + `<p class="story-source">${t("story.src")} <a href="${esc(storyURL(art))}" target="_blank" rel="noopener">${t("story.full")}</a></p>`;
     document.getElementById("story-related").addEventListener("click", (e) => {
         const link = e.target.closest("a[data-story]");

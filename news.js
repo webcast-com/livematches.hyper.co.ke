@@ -1,13 +1,26 @@
-/* ScoreHub News Centre — live football stories, tactical reports & analysis
-   Powered by ESPN news feeds with offline curated fallback. */
+/* ScoreHub News Centre — live headlines across sports, powered by ESPN news
+   feeds with a curated football fallback when the feeds are unavailable. */
 
-const NEWS_LEAGUES = [
-    { slug: "eng.1", code: "EPL", name: "Premier League" },
-    { slug: "esp.1", code: "LaLiga", name: "La Liga" },
-    { slug: "ita.1", code: "SerieA", name: "Serie A" },
-    { slug: "ger.1", code: "Bundesliga", name: "Bundesliga" },
-    { slug: "fra.1", code: "Ligue1", name: "Ligue 1" },
-    { slug: "uefa.champions", code: "UCL", name: "Champions League" }
+const NEWS_FEEDS = [
+    // Football
+    { path: "soccer/eng.1", sportCode: "football", sportName: "Football", leagueCode: "EPL", leagueName: "Premier League" },
+    { path: "soccer/esp.1", sportCode: "football", sportName: "Football", leagueCode: "LaLiga", leagueName: "La Liga" },
+    { path: "soccer/ita.1", sportCode: "football", sportName: "Football", leagueCode: "SerieA", leagueName: "Serie A" },
+    { path: "soccer/ger.1", sportCode: "football", sportName: "Football", leagueCode: "Bundesliga", leagueName: "Bundesliga" },
+    { path: "soccer/fra.1", sportCode: "football", sportName: "Football", leagueCode: "Ligue1", leagueName: "Ligue 1" },
+    { path: "soccer/uefa.champions", sportCode: "football", sportName: "Football", leagueCode: "UCL", leagueName: "Champions League" },
+    { path: "soccer/usa.1", sportCode: "football", sportName: "Football", leagueCode: "MLS", leagueName: "MLS" },
+    { path: "soccer/mex.1", sportCode: "football", sportName: "Football", leagueCode: "LigaMX", leagueName: "Liga MX" },
+    // Other sports — these are the same ESPN feeds already used by the homepage.
+    { path: "football/nfl", sportCode: "nfl", sportName: "NFL", leagueCode: "NFL", leagueName: "NFL" },
+    { path: "basketball/nba", sportCode: "basketball", sportName: "Basketball", leagueCode: "NBA", leagueName: "NBA" },
+    { path: "basketball/wnba", sportCode: "basketball", sportName: "Basketball", leagueCode: "WNBA", leagueName: "WNBA" },
+    { path: "basketball/mens-college-basketball", sportCode: "basketball", sportName: "Basketball", leagueCode: "NCAAM", leagueName: "NCAA Men's Basketball" },
+    { path: "tennis/atp", sportCode: "tennis", sportName: "Tennis", leagueCode: "ATP", leagueName: "ATP Tour" },
+    { path: "tennis/wta", sportCode: "tennis", sportName: "Tennis", leagueCode: "WTA", leagueName: "WTA Tour" },
+    { path: "baseball/mlb", sportCode: "baseball", sportName: "Baseball", leagueCode: "MLB", leagueName: "MLB" },
+    { path: "hockey/nhl", sportCode: "icehockey", sportName: "Ice Hockey", leagueCode: "NHL", leagueName: "NHL" },
+    { path: "racing/f1", sportCode: "f1", sportName: "Formula 1", leagueCode: "F1", leagueName: "Formula 1" }
 ];
 
 const FALLBACK_NEWS = [
@@ -65,10 +78,16 @@ const FALLBACK_NEWS = [
         image: "https://images.unsplash.com/photo-1517466787929-bc90951d0974?auto=format&fit=crop&w=800&q=80",
         byline: "ScoreHub Ligue 1 Desk"
     }
-];
+].map(item => ({
+    ...item,
+    sportCode: "football",
+    sportName: "Football",
+    leagueCode: item.league,
+    leagueName: item.league
+}));
 
 let allNews = [];
-let activeNewsLeague = "All";
+let activeNewsFilter = "all";
 let newsSearchQuery = "";
 
 function escapeHtml(s) {
@@ -91,43 +110,32 @@ function formatRelativeTime(dateStr) {
     return `${days}d ago`;
 }
 
-function parseArticleLeague(a) {
-    const cats = (a && a.categories) || [];
-    for (const c of cats) {
-        if (c.type === "league" && c.leagueId !== 600) {
-            const d = (c.description || "").toLowerCase();
-            if (d.includes("champions league")) return "UCL";
-            if (d.includes("premier league")) return "EPL";
-            if (d.includes("liga") || d.includes("spanish")) return "LaLiga";
-            if (d.includes("serie a") || d.includes("italian")) return "SerieA";
-            if (d.includes("bundesliga") || d.includes("german")) return "Bundesliga";
-            if (d.includes("ligue") || d.includes("french")) return "Ligue1";
-        }
-    }
-    return a.league || "Soccer";
-}
-
 function articleImageURL(a) {
-    if (a.images && a.images.length) {
+    if (a && a.images && a.images.length && a.images[0] && a.images[0].url) {
         return a.images[0].url;
     }
-    return a.image || "https://images.unsplash.com/photo-1431324155629-1a6deb1dec8d?auto=format&fit=crop&w=600&q=80";
+    return (a && a.image) || "icon-512.png";
+}
+
+function matchesNewsFilter(item, filter = activeNewsFilter) {
+    if (!filter || filter === "all") return true;
+    const [kind, value] = filter.split(":");
+    if (kind === "sport") return item.sportCode === value;
+    if (kind === "league") return (item.leagueCode || item.league) === value;
+    return false;
 }
 
 function renderNewsList() {
     const listEl = document.getElementById("news-list");
     if (!listEl) return;
 
-    let items = allNews;
-    if (activeNewsLeague !== "All") {
-        items = items.filter(a => (a.leagueCode || a.league) === activeNewsLeague);
-    }
+    let items = allNews.filter(item => matchesNewsFilter(item));
     if (newsSearchQuery.trim()) {
         const q = newsSearchQuery.toLowerCase();
         items = items.filter(a => {
-            const h = (a.headline || a.title || "").toLowerCase();
-            const d = (a.description || "").toLowerCase();
-            return h.includes(q) || d.includes(q);
+            const searchable = [a.headline, a.title, a.description, a.sportName, a.leagueName, a.leagueCode]
+                .filter(Boolean).join(" ").toLowerCase();
+            return searchable.includes(q);
         });
     }
 
@@ -139,7 +147,7 @@ function renderNewsList() {
     listEl.innerHTML = items.map((item, index) => {
         const title = escapeHtml(item.headline || item.title);
         const desc = escapeHtml(item.description || "");
-        const league = escapeHtml(item.leagueCode || item.league || "Soccer");
+        const league = escapeHtml(item.leagueName || item.leagueCode || item.league || item.sportName || "Sport");
         const time = formatRelativeTime(item.published);
         const img = escapeHtml(articleImageURL(item));
         const byline = escapeHtml(item.byline || "ESPN / ScoreHub");
@@ -168,7 +176,15 @@ function renderNewsList() {
             const item = items[i];
             if (item) {
                 try {
-                    sessionStorage.setItem("scorehub-story", JSON.stringify(item.raw || item));
+                    const article = item.raw || item;
+                    sessionStorage.setItem("scorehub-story", JSON.stringify({
+                        ...article,
+                        scorehubSportCode: item.sportCode || "football",
+                        scorehubSportName: item.sportName || "Football",
+                        scorehubLeagueCode: item.leagueCode || item.league || "",
+                        scorehubLeagueName: item.leagueName || item.league || "",
+                        scorehubFeedPath: item.feedPath || "soccer/eng.1"
+                    }));
                 } catch (e) {}
                 window.location.href = "story.html";
             }
@@ -179,49 +195,48 @@ function renderNewsList() {
 async function fetchLiveNews() {
     const listEl = document.getElementById("news-list");
     const errorEl = document.getElementById("news-error");
-    if (listEl) listEl.innerHTML = `<p class="loading-note">Loading latest news…</p>`;
+    if (listEl) listEl.innerHTML = `<p class="loading-note">Loading latest sports news…</p>`;
     if (errorEl) errorEl.hidden = true;
 
-    try {
-        const fetchPromises = NEWS_LEAGUES.map(l =>
-            fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l.slug}/news?limit=10`)
-                .then(r => r.ok ? r.json() : null)
-                .then(data => {
-                    const articles = (data && data.articles) || [];
-                    return articles.map(a => ({
-                        ...a,
-                        leagueCode: l.code,
-                        league: l.code,
-                        raw: a
-                    }));
-                })
-                .catch(() => [])
-        );
+    const results = await Promise.allSettled(NEWS_FEEDS.map(async feed => {
+        const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${feed.path}/news?limit=8`);
+        if (!response.ok) throw new Error(`ESPN news request failed: ${feed.path}`);
+        const data = await response.json();
+        if (!data || !Array.isArray(data.articles)) throw new Error(`Invalid ESPN news response: ${feed.path}`);
+        return data.articles.map(article => ({
+            ...article,
+            id: `${feed.path}-${article.id || article.headline || "untitled"}`,
+            headline: article.headline || article.description || "Untitled",
+            description: article.description || "",
+            sportCode: feed.sportCode,
+            sportName: feed.sportName,
+            feedPath: feed.path,
+            leagueCode: feed.leagueCode,
+            leagueName: feed.leagueName,
+            league: feed.leagueCode,
+            published: article.published || "",
+            image: articleImageURL(article),
+            byline: typeof article.byline === "string" ? article.byline : "ESPN",
+            link: (article.links && article.links.web && article.links.web.href) || "https://www.espn.com/",
+            raw: article
+        }));
+    }));
 
-        const results = await Promise.all(fetchPromises);
-        const flattened = results.flat();
-        const seen = new Set();
-        const unique = [];
+    const successfulFeeds = results.filter(result => result.status === "fulfilled");
+    const flattened = successfulFeeds.flatMap(result => result.value);
+    const seen = new Set();
+    const unique = [];
+    flattened.sort((a, b) => (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0)).forEach(item => {
+        const headline = (item.headline || item.id).toLowerCase().replace(/\s+/g, " ").trim();
+        const key = `${item.sportCode || "unknown"}:${headline}`;
+        if (!headline || seen.has(key)) return;
+        seen.add(key);
+        unique.push(item);
+    });
 
-        for (const item of flattened) {
-            const id = item.id || item.headline;
-            if (id && !seen.has(id)) {
-                seen.add(id);
-                unique.push(item);
-            }
-        }
-
-        if (unique.length > 0) {
-            unique.sort((a, b) => new Date(b.published || 0) - new Date(a.published || 0));
-            allNews = unique;
-        } else {
-            allNews = FALLBACK_NEWS;
-        }
-        renderNewsList();
-    } catch (err) {
-        allNews = FALLBACK_NEWS;
-        renderNewsList();
-    }
+    if (errorEl) errorEl.hidden = successfulFeeds.length > 0;
+    allNews = unique.length ? unique : FALLBACK_NEWS;
+    renderNewsList();
 }
 
 function initNewsHub() {
@@ -238,7 +253,7 @@ function initNewsHub() {
         btn.addEventListener("click", () => {
             chips.forEach(b => b.classList.remove("active"));
             btn.classList.add("active");
-            activeNewsLeague = btn.getAttribute("data-league") || "All";
+            activeNewsFilter = btn.getAttribute("data-filter") || "all";
             renderNewsList();
         });
     });
@@ -248,7 +263,7 @@ function initNewsHub() {
         retryBtn.addEventListener("click", fetchLiveNews);
     }
 
-    fetchLiveNews();
+    return fetchLiveNews();
 }
 
 document.addEventListener("DOMContentLoaded", initNewsHub);

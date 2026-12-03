@@ -1,12 +1,10 @@
-/* ScoreHub sport pages — one URL per sport tab.
+/* ScoreHub sport pages — one document URL per sport tab.
 
-   The dashboard used to live at a single URL whatever sport tab was selected.
-   Every tab now also has a real address (/basketball.html, /tennis.html, /formula-1.html …)
-   that opens the very same dashboard with that tab already selected. Nothing
-   about the dashboard itself changes: the pages are generated copies of
-   index.html (tools/build-sport-pages.mjs) that differ only in their <head>
-   (title / description / canonical), one visually-hidden heading, and the
-   `window.SCOREHUB_SPORT` preset that app.js reads on boot.
+   Each tab has its own address (/basketball.html, /tennis.html, /formula-1.html …).
+   The pages are generated from index.html by tools/build-sport-pages.mjs: they
+   share the dashboard layout and code, while each file has its own title,
+   canonical, sport heading, hero and preselected sport tab. app.js chooses the
+   sport from the document URL on boot.
 
    This file is the single source of truth for the sport → URL mapping. It is
    loaded by the browser (index.html + every sport page) and by the Node tooling
@@ -264,24 +262,6 @@
         if (iconEl && p) iconEl.textContent = p.icon;
     }
 
-    // Move the address bar to the sport's own URL without reloading. The target is
-    // a *relative* URL ('nfl.html'), so it lands next to the page that is open —
-    // the site root on the live host, but also a sub-path or a file:// copy.
-    function navigate(sport, mode) {
-        if (typeof history === 'undefined' || !history.pushState || typeof URL === 'undefined') return;
-        var p = bySport[sport];
-        var rel = p && p.slug ? p.slug + '.html' : (location.protocol === 'file:' ? 'index.html' : './');
-        var target;
-        try { target = new URL(rel, location.href); } catch (e) { return; }
-        if (target.pathname === location.pathname) { applyHead(sport); return; }
-        // A page opened as /index.html is the home page — keep it there.
-        if (sport === 'all' && /\/index\.html$/.test(location.pathname)) { applyHead(sport); return; }
-        try {
-            history[mode === 'replace' ? 'replaceState' : 'pushState']({ sport: sport }, '', target.pathname + location.search + location.hash);
-        } catch (e) { return; }
-        applyHead(sport);
-    }
-
     return {
         ORIGIN: ORIGIN,
         pages: PAGES,
@@ -292,7 +272,6 @@
         sportForPath: sportForPath,
         applyHead: applyHead,
         applyHero: applyHero,
-        heroImageFor: function (sport) { return HERO_IMAGES[sport] || ''; },
-        navigate: navigate
+        heroImageFor: function (sport) { return HERO_IMAGES[sport] || ''; }
     };
 });

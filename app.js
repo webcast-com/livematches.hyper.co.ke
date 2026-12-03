@@ -611,11 +611,6 @@ function hasSportTab(sport) {
     return !!document.querySelector(`.sport-tab[data-sport="${sport}"]`);
 }
 
-// Keep the address bar, tab title and canonical in step with the selected sport.
-function syncSportUrl(mode) {
-    try { if (window.SportPages) window.SportPages.navigate(currentSport, mode); } catch (e) { /* cosmetic only */ }
-}
-
 // Restore the view first: it is what the controls show, and it decides whether the
 // saved matches still belong to this screen.
 function restoreViewState() {
@@ -828,7 +823,6 @@ const searchResults = document.getElementById("search-results");
 const searchClearBtn = document.getElementById("search-clear-btn");
 const notificationBtn = document.getElementById("notification-btn");
 const notificationDropdown = document.getElementById("notification-dropdown");
-const navHome = document.getElementById("nav-home");
 const navLive = document.getElementById("nav-live");
 const navFixtures = document.getElementById("nav-fixtures");
 const navLeagues = document.getElementById("nav-leagues");
@@ -2160,6 +2154,7 @@ function setApiMode(enable, opts = {}) {
         usingLiveCommentary = false;
         scoreDeltas.clear();
         liveHighlights = null;
+        feedHighlights = null; feedHighlightsAt = 0; feedHighlightsSport = null;
         renderHighlights();
         renderStandings();
         renderNews();
@@ -2496,10 +2491,71 @@ async function loadLiveNews(sport = currentSport) {
     return uniq;
 }
 
-// Highlights: fetch real video highlights from ESPN (news videos + summary videos)
+// Highlights: the public Hyper highlights feed first (real stored clips with
+// their own MP4/HLS, playable in-page), then ESPN video news as a second
+// source. The feed is also what the highlights hub reads, so the homepage
+// strip and the hub show the same clips.
 let liveHighlights = null;
 let liveHighlightsAt = 0;
 const HIGHLIGHTS_TTL_MS = 5 * 60 * 1000;
+let feedHighlights = null;        // clips for the current sport tab
+let feedHighlightsAt = 0;
+let feedHighlightsSport = null;
+
+/* The feed's sport slices (see highlights-feed.js). The homepage strip is a
+   taster of the highlights hub: a handful of the newest clips for the tab
+   that is open. */
+const HOME_HIGHLIGHT_COUNT = 12;
+
+async function loadFeedHighlights(force = false, sport = currentSport) {
+    if (!isApiMode) return null;
+    if (!force && feedHighlights && feedHighlightsSport === sport
+        && Date.now() - feedHighlightsAt < HIGHLIGHTS_TTL_MS) return feedHighlights;
+    const feed = window.ScoreHubHighlightsFeed;
+    if (!feed) return null;
+    try {
+        const items = await feed.loadForSport(sport, force);
+        // The user moved to another sport while this was in flight: don't
+        // cache one sport's clips under another sport's tab.
+        if (sport !== currentSport) return null;
+        feedHighlights = items;
+        feedHighlightsAt = Date.now();
+        feedHighlightsSport = sport;
+        return items;
+    } catch (e) {
+        return null;
+    }
+}
+
+/* A feed clip plays straight from its stored MP4/HLS; a YouTube/ESPN syndicated
+   clip from the news payload keeps the old iframe path; anything else opens
+   its link in a new tab. */
+function highlightPlayback(item) {
+    if (!window.VideoPlayer) return null;
+    if (item && (item.mp4 || item.hls)) {
+        return {
+            mp4: item.mp4 || null,
+            hls: item.hls || null,
+            externalUrl: item.page || item.link || "",
+            externalLabel: item.page
+                ? (typeof t === "function" ? t("video.openEspn") : "Watch on ESPN ↗")
+                : (typeof t === "function" ? t("video.openLink") : "Open the clip's own page ↗")
+        };
+    }
+    const embed = VideoPlayer.sourcesOf(item);
+    if (embed && (embed.youtubeId || embed.espnClipId)) {
+        return {
+            youtubeId: embed.youtubeId,
+            espnClipId: embed.espnClipId,
+            image: embed.thumbnail,
+            externalUrl: embed.youtubeId ? `https://www.youtube.com/watch?v=${embed.youtubeId}` : (item.link || ""),
+            externalLabel: embed.youtubeId
+                ? (typeof t === "function" ? t("video.openYoutube") : "Watch on YouTube ↗")
+                : (typeof t === "function" ? t("video.openEspn") : "Watch on ESPN ↗")
+        };
+    }
+    return null;
+}
 
 async function loadLiveHighlights(force = false, sport = currentSport) {
     if (!isApiMode) return null;
@@ -2656,6 +2712,23 @@ function loadLiveExtras(force = false) {
                 if (isApiMode) renderNews();
             }
         }).catch(err => console.warn("News fetch failed:", err.message));
+    }
+
+    if (force || !feedHighlights || feedHighlightsSport !== currentSport
+        || Date.now() - feedHighlightsAt > HIGHLIGHTS_TTL_MS) {
+        const feedSport = currentSport;
+        loadFeedHighlights(force, feedSport).then(rows => {
+            if (feedSport !== currentSport) return;
+            if (Array.isArray(rows)) {
+                // The feed is the primary strip source; render even an empty
+                // slice so stale cards give way to ESPN or the permitted mock
+                // fallback for this sport.
+                renderHighlights();
+                if (rows.length) {
+                    try { updateHighlightsSEO(rows); } catch (e) {}
+                }
+            }
+        }).catch(err => console.warn("Highlights feed failed:", err.message));
     }
 
     if (force || !liveHighlights || Date.now() - liveHighlightsAt > HIGHLIGHTS_TTL_MS) {
@@ -3417,55 +3490,76 @@ function renderHighlights() {
     const strip = document.getElementById("highlights-strip");
     const track = document.getElementById("highlights-track");
     if (!strip || !track) return;
-    // Football MOCK_HIGHLIGHTS are only for the football-style tabs; other sports show
-    // their own video clips or nothing
-    const items = (isApiMode && liveHighlights && liveHighlights.length) ? liveHighlights : (isScopedSport(currentSport) ? [] : MOCK_HIGHLIGHTS);
+    /* Real stored clips from the Hyper feed first — they carry the clip's own
+       MP4/HLS, so every card in the strip plays in the in-page modal. ESPN's
+       video news is the second source, and the football mocks remain only for
+       the football-style simulation tabs. */
+    const feedItems = (isApiMode && feedHighlights && feedHighlights.length) ? feedHighlights : null;
+    const espnItems = (isApiMode && liveHighlights && liveHighlights.length) ? liveHighlights : null;
+    const items = feedItems || espnItems || (isScopedSport(currentSport) ? [] : MOCK_HIGHLIGHTS);
     if (!items || !items.length) {
         strip.hidden = true;
         return;
     }
     strip.hidden = false;
     track.innerHTML = "";
-    items.forEach(item => {
+    items.slice(0, HOME_HIGHLIGHT_COUNT).forEach(item => {
+        const playback = highlightPlayback(item);
+        const leagueInfo = item.league
+            ? (LEAGUE_NAMES[item.league] || LEAGUE_NAMES['soccer/'+item.league] || null)
+            : null;
+        const leagueLabel = item.leagueName
+            || (leagueInfo ? leagueInfo.name : (item.league || item.category || "Football"));
+        const safeLeagueLabel = escHtml(leagueLabel);
+        const safeTitle = escHtml(item.title || "");
+        const safeTime = escHtml(item.time || "");
+        const feedApi = window.ScoreHubHighlightsFeed;
+        const duration = item.duration && feedApi
+            ? feedApi.formatDuration(item.duration)
+            : "";
+        const safeHttpUrl = (value) => feedApi && typeof feedApi.httpUrl === "function"
+            ? feedApi.httpUrl(value)
+            : null;
+        const fallbackHref = safeHttpUrl(item.page) || safeHttpUrl(item.link)
+            || (feedApi
+                ? `https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.title || ""} highlights`)}`
+                : "https://www.youtube.com");
+        const playbackHref = playback ? safeHttpUrl(playback.externalUrl) : null;
+
         const a = document.createElement("a");
         a.className = "highlight-card";
-        a.href = item.link || "https://www.youtube.com";
+        a.href = playbackHref || fallbackHref;
         a.target = "_blank";
         a.rel = "noopener";
         const thumbStyle = thumbBgStyle(item.image, "linear-gradient(135deg, #243b55, #0b0e14)");
-        const leagueInfo = item.league ? (LEAGUE_NAMES['soccer/'+item.league] || LEAGUE_NAMES[item.league]) : null;
-        const leagueLabel = item.league ? (leagueInfo ? leagueInfo.name : item.league) : (item.category || "Football");
-        const safeTitle = (item.title || "").replace(/</g, "&lt;");
         a.innerHTML = `
             <div class="highlight-thumb" style="${thumbStyle}">
                 <div class="highlight-play"><span>▶</span></div>
+                ${duration ? `<span class="highlight-duration">${duration}</span>` : ""}
             </div>
             <div class="highlight-meta">
-                <span class="highlight-league">${leagueLabel}</span>
+                <span class="highlight-league">${safeLeagueLabel}</span>
                 <span class="highlight-title">${safeTitle}</span>
-                <span class="news-time">${item.time || ""}</span>
+                <span class="news-time">${safeTime}</span>
             </div>
         `;
-        /* In-page playback: ESPN syndicates its clips to YouTube and the news
-           payload carries that address (videos[].links.source.href), so the
-           VideoPlayer can embed the real clip in a modal here instead of
-           sending the visitor off to espn.com. Items with no embeddable source
-           (simulation mocks, plain articles) keep the old open-in-new-tab
-           behaviour — the drag-suppression listener on the track still runs
-           first and stops propagation, so drags never open the modal. */
-        const embed = window.VideoPlayer ? VideoPlayer.sourcesOf(item) : null;
-        if (embed && (embed.youtubeId || embed.espnClipId)) {
-            if (embed.youtubeId) a.href = `https://www.youtube.com/watch?v=${embed.youtubeId}`;
+        /* In-page playback. A feed clip plays its stored MP4/HLS directly; an
+           ESPN clip uses the syndicated YouTube/ESPN iframe; a card with no
+           playable source keeps its new-tab link. The drag-suppression
+           listener on the track runs first, so swiping never opens a clip. */
+        if (playback) {
             a.addEventListener("click", (e) => {
                 e.preventDefault();
                 VideoPlayer.open({
                     title: item.title || "",
                     meta: `${leagueLabel}${item.time ? " · " + item.time : ""}`,
-                    image: item.image || embed.thumbnail,
-                    youtubeId: embed.youtubeId,
-                    espnClipId: embed.espnClipId,
+                    image: item.image || playback.image || "",
+                    mp4: playback.mp4 || null,
+                    hls: playback.hls || null,
+                    youtubeId: playback.youtubeId || null,
+                    espnClipId: playback.espnClipId || null,
                     externalUrl: a.href,
-                    externalLabel: embed.youtubeId ? t("video.openYoutube") : t("video.openEspn")
+                    externalLabel: playback.externalLabel || t("video.openLink")
                 });
             });
         }
@@ -5097,54 +5191,10 @@ function initEventHandlers() {
         playPauseBtn.innerText = playState ? "Pause Stream" : "Resume Stream";
     });
     
-    // Sports navigation filtering
-    const sportTabs = document.querySelectorAll(".sport-tab");
-    // Selecting a sport: from a tab click, or from Back/Forward between sport pages.
-    const selectSport = (sport, urlMode) => {
-        sportTabs.forEach((t) => t.classList.toggle("active", t.getAttribute("data-sport") === sport));
-        currentSport = sport;
-        // Each sport has its own address (/basketball.html …); move there without reloading
-        syncSportUrl(urlMode);
-        // Reset league filter when switching sports/tabs so the new sport isn't hidden
-        const wasLeagueFilter = currentLeague !== "all";
-        currentLeague = "all";
-        document.querySelectorAll(".league-row").forEach((r) => r.classList.remove("active"));
-        if (wasLeagueFilter) setFilter("all");
-        // News / clips belong to one sport: drop the previous sport's and fetch this one's
-        liveNews = null; liveNewsAt = 0; liveHighlights = null; liveHighlightsAt = 0;
-        renderNews();
-        renderHighlights();
-        refreshSportHub();
-        if (isApiMode) loadLiveExtras();
-        if (currentSport === "f1") {
-            loadF1Data();
-        } else if (isApiMode) {
-            // Re-fetch API data for the newly selected sport
-            loadAPIMatches();
-        } else {
-            renderMatches();
-        }
-    };
-    sportTabs.forEach((tab) => {
-        tab.addEventListener("click", (event) => {
-            // Sport tabs are real links as well as SPA controls. Keep the fast
-            // in-page switch for a normal click, but leave modified clicks
-            // (open in new tab/window, download, etc.) to the browser.
-            const isLink = tab.tagName.toLowerCase() === "a";
-            const plainClick = event.button === 0 && !event.metaKey && !event.ctrlKey &&
-                !event.shiftKey && !event.altKey;
-            if (isLink && !plainClick) return;
-            if (isLink) event.preventDefault();
-            selectSport(tab.getAttribute("data-sport"), "push");
-        });
-    });
-    // Back / Forward between sport pages: the address already changed, so just follow it
-    window.addEventListener("popstate", () => {
-        const sport = sportFromUrl();
-        if (sport === currentSport) return;
-        selectSport(sport, "replace");
-    });
-    
+    // Sport tabs are ordinary links to generated sport documents. Do not
+    // intercept them with pushState: the browser must load basketball.html,
+    // tennis.html, etc. so each route gets its own document and page metadata.
+
     // Live Scores lists filtering tabs
     const filterTabs = document.querySelectorAll(".filter-tab");
     filterTabs.forEach((tab) => {
@@ -5408,21 +5458,8 @@ function initEventHandlers() {
         });
     });
 
-    // Quick link binds (these also power the mobile drawer destinations)
-    navHome.addEventListener("click", (e) => {
-        e.preventDefault();
-        currentSport = "all";
-        syncSportUrl("push");
-        currentLeague = "all";
-        selectedDate = null;
-        renderDateStrip();
-        sportTabs.forEach((t) => t.classList.remove("active"));
-        sportTabs[0].classList.add("active");
-        leagueRows.forEach((r) => r.classList.remove("active"));
-        setFilter("all");
-        setActiveNav(navHome);
-        window.scrollTo({ top: 0, behavior: "smooth" });
-    });
+    // The Home link is a real document link too: let it load index.html rather
+    // than changing the URL while keeping a sport-page document mounted.
 
     navLive.addEventListener("click", (e) => {
         e.preventDefault();
