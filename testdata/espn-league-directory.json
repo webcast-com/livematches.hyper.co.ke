@@ -1,5 +1,5 @@
 {
- "at": "2026-11-30T17:17:36.104Z",
+ "at": "2026-12-03T00:32:57.709Z",
  "directory": {
   "rugby": [
    {
@@ -41,16 +41,6 @@
     "scoreboardOk": true,
     "events": 5,
     "espnName": "Gallagher Prem"
-   },
-   {
-    "id": "10659",
-    "slug": "289234",
-    "abbreviation": "International Test Match",
-    "name": "International Test Match",
-    "isTournament": false,
-    "scoreboardOk": true,
-    "events": 1,
-    "espnName": "International Test Match"
    },
    {
     "id": "19940",
@@ -111,6 +101,16 @@
     "scoreboardOk": true,
     "events": 0,
     "espnName": "European Rugby Champions Cup"
+   },
+   {
+    "id": "10659",
+    "slug": "289234",
+    "abbreviation": "International Test Match",
+    "name": "International Test Match",
+    "isTournament": false,
+    "scoreboardOk": true,
+    "events": 0,
+    "espnName": "International Test Match"
    },
    {
     "id": "19114",
