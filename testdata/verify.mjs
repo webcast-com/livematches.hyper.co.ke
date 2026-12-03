@@ -25,10 +25,25 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
 
 const results = [];
+const pendingChecks = [];
 let failures = 0;
 const check = (name, fn) => {
-    try { fn(); results.push(`  ok    ${name}`); }
-    catch (e) { failures++; results.push(`  FAIL  ${name}\n          ${e.message}`); }
+    const slot = results.length;
+    results.push("");
+    try {
+        const result = fn();
+        if (result && typeof result.then === "function") {
+            pendingChecks.push(Promise.resolve(result).then(
+                () => { results[slot] = `  ok    ${name}`; },
+                (e) => { failures++; results[slot] = `  FAIL  ${name}\n          ${e.message}`; }
+            ));
+        } else {
+            results[slot] = `  ok    ${name}`;
+        }
+    } catch (e) {
+        failures++;
+        results[slot] = `  FAIL  ${name}\n          ${e.message}`;
+    }
 };
 const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
 
@@ -1405,6 +1420,184 @@ check('the in-page player finds embeddable clips and refuses search pages', () =
 
 const appSrc = readText('../app.js');
 
+const newsSrc = readText('../news.js');
+function newsPageHarness(newsHtml = readText('../news.html')) {
+    const filters = [...newsHtml.matchAll(/<button[^>]*data-filter="([^"]+)"[^>]*>([^<]+)<\/button>/g)];
+    const buttons = filters.map((m) => {
+        const listeners = {};
+        const classes = new Set(['standings-tab']);
+        if (m[1] === 'all') classes.add('active');
+        return {
+            filter: m[1], label: m[2].trim(), listeners,
+            classList: {
+                add: (...names) => names.forEach((name) => classes.add(name)),
+                remove: (...names) => names.forEach((name) => classes.delete(name)),
+                contains: (name) => classes.has(name)
+            },
+            getAttribute: (name) => name === 'data-filter' ? m[1] : null,
+            addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+            click: () => (listeners.click || []).forEach((fn) => fn({}))
+        };
+    });
+    const list = {
+        _innerHTML: '', cards: [],
+        set innerHTML(value) {
+            this._innerHTML = String(value);
+            const count = (this._innerHTML.match(/class=\"news-hub-card\"/g) || []).length;
+            this.cards = Array.from({ length: count }, () => ({
+                listeners: {},
+                addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+                click() { (this.listeners.click || []).forEach((fn) => fn({})); }
+            }));
+        },
+        get innerHTML() { return this._innerHTML; },
+        querySelectorAll(selector) { return selector === '.news-hub-card' ? this.cards : []; }
+    };
+    const error = { hidden: true };
+    const sessionStorage = { values: new Map(), setItem(k, v) { this.values.set(k, v); }, getItem(k) { return this.values.get(k) || null; } };
+    const search = { value: '', listeners: {}, addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); } };
+    const retry = { listeners: {}, addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); } };
+    const requested = [];
+    const fetch = async (url) => {
+        requested.push(String(url));
+        const feed = ctx.__newsFeeds.find((entry) => String(url).includes(`/sports/${entry.path}/news?`));
+        if (!feed) return { ok: false, status: 404, json: async () => ({}) };
+        return {
+            ok: true,
+            status: 200,
+            json: async () => ({ articles: [{
+                id: `story-${feed.path}`,
+                headline: `${feed.leagueName} news update`,
+                description: `Latest ${feed.sportName} headlines`,
+                published: '2026-12-02T12:00:00.000Z',
+                images: [{ url: `https://a.espncdn.com/${feed.sportCode}.jpg` }],
+                links: { web: { href: `https://www.espn.com/${feed.path}/story` } }
+            }] })
+        };
+    };
+    const document = {
+        addEventListener: () => {},
+        getElementById: (id) => ({
+            'news-list': list, 'news-error': error, 'news-search': search, 'news-retry': retry
+        })[id] || null,
+        querySelectorAll: (selector) => selector === '#news-chips button' ? buttons : []
+    };
+    const ctx = vm.createContext({ console, document, fetch, URL, sessionStorage, location: { href: 'news.html' } });
+    ctx.window = ctx;
+    vm.runInContext(newsSrc + `;Object.assign(globalThis, {
+        __newsFeeds: NEWS_FEEDS,
+        __initNews: initNewsHub,
+        __fetchNews: fetchLiveNews,
+        __allNews: () => allNews,
+        __setFilter: (filter) => { activeNewsFilter = filter; },
+        __renderNews: renderNewsList
+    });`, ctx);
+    return { ctx, buttons, list, error, search, retry, requested, sessionStorage };
+}
+
+check('the news hub loads and filters football plus other ESPN-covered sports', async () => {
+    const { ctx, buttons, list, requested, error, sessionStorage } = newsPageHarness();
+    await ctx.__initNews();
+    const feeds = ctx.__newsFeeds;
+    const news = ctx.__allNews();
+    const sportCodes = new Set(news.map((item) => item.sportCode));
+    assert(feeds.length === requested.length, `expected ${feeds.length} sport/league feeds, requested ${requested.length}`);
+    for (const path of ['football/nfl', 'basketball/nba', 'basketball/wnba', 'tennis/atp', 'tennis/wta',
+        'baseball/mlb', 'hockey/nhl', 'racing/f1']) {
+        assert(requested.some((url) => url.includes(`/sports/${path}/news?`)), `missing ESPN news request for ${path}`);
+    }
+    for (const sport of ['football', 'nfl', 'basketball', 'tennis', 'baseball', 'icehockey', 'f1']) {
+        assert(sportCodes.has(sport), `no normalized news rows for ${sport}`);
+    }
+    assert(news.length === feeds.length, `expected a story per successful feed, got ${news.length}`);
+    assert(error.hidden === true, 'successful ESPN feeds hide the error banner');
+    assert((list.innerHTML.match(/class="news-hub-card"/g) || []).length === feeds.length,
+        'All Sports displays stories from every successful feed');
+
+    const clickFilter = (filter) => {
+        const button = buttons.find((item) => item.filter === filter);
+        assert(button, `news page is missing filter ${filter}`);
+        button.click();
+    };
+    clickFilter('sport:basketball');
+    assert((list.innerHTML.match(/class="news-hub-card"/g) || []).length === 3,
+        'Basketball shows NBA, WNBA and NCAA stories');
+    assert(list.innerHTML.includes('NBA news update') && !list.innerHTML.includes('NFL news update'),
+        'a sport filter does not mix other sports');
+    clickFilter('league:EPL');
+    assert((list.innerHTML.match(/class="news-hub-card"/g) || []).length === 1
+        && list.innerHTML.includes('Premier League news update'), 'existing football league filtering still works');
+    clickFilter('sport:f1');
+    assert(list.innerHTML.includes('Formula 1 news update') && !list.innerHTML.includes('Tennis news update'),
+        'Formula 1 news has its own filter');
+    clickFilter('sport:nfl');
+    assert(list.cards.length === 1 && list.innerHTML.includes('NFL news update'), 'the NFL card is isolated');
+    list.cards[0].click();
+    const story = JSON.parse(sessionStorage.getItem('scorehub-story'));
+    assert(story.scorehubSportCode === 'nfl' && story.scorehubSportName === 'NFL',
+        'the article view receives the correct sport label');
+    assert(story.scorehubLeagueCode === 'NFL' && story.scorehubFeedPath === 'football/nfl',
+        'the article view receives the correct ESPN league/news path');
+    assert(ctx.location.href === 'story.html', 'clicking a story opens the on-site story page');
+});
+
+check('the news hub stays honest when all live feeds fail', async () => {
+    const { ctx, list, error } = newsPageHarness();
+    ctx.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
+    await ctx.__fetchNews();
+    assert(error.hidden === false, 'show the retry banner if every feed failed');
+    assert(ctx.__allNews().every((item) => item.sportCode === 'football'),
+        'the curated offline fallback is explicitly scoped to football');
+    ctx.__setFilter('sport:basketball');
+    ctx.__renderNews();
+    assert(list.innerHTML.includes('No stories found'),
+        'offline football fallback stories never appear under a different sport filter');
+});
+
+check('cross-sport news stories retain their sport and use matching related-story feeds', async () => {
+    const storySrc = readText('../story.js');
+    const requested = [];
+    const ctx = vm.createContext({
+        window: {},
+        document: { addEventListener: () => {} },
+        fetch: async (url) => {
+            requested.push(String(url));
+            return { ok: true, json: async () => ({ events: [{ id: 'nba-game-42' }] }) };
+        }
+    });
+    ctx.window = ctx;
+    vm.runInContext(storySrc + `;Object.assign(globalThis, {
+        __league: storyLeagueCode,
+        __feedPath: storyFeedPath,
+        __fetchEvent: fetchStoryEvent
+    });`, ctx);
+    assert(ctx.__league({ scorehubLeagueCode: 'NBA' }) === 'NBA', 'story badge keeps the ESPN feed league');
+    assert(ctx.__feedPath({ scorehubFeedPath: 'basketball/nba', scorehubLeagueCode: 'NBA' }) === 'basketball/nba',
+        'trusted news feed path is retained for related stories');
+    assert(ctx.__feedPath({ scorehubFeedPath: 'https://evil.example', scorehubLeagueCode: 'NHL' }) === 'hockey/nhl',
+        'an untrusted path is rejected in favor of the known sport mapping');
+    const event = await ctx.__fetchEvent('basketball/nba', 'nba-game-42', '2026-12-02T12:00:00.000Z');
+    assert(event && event.id === 'nba-game-42', 'sport-matched scoreboard event is found');
+    assert(requested[0].includes('/sports/basketball/nba/scoreboard?'),
+        'scorecards use the sport-specific ESPN endpoint, not the soccer endpoint');
+    assert(newsSrc.includes('scorehubFeedPath: item.feedPath'), 'news cards pass feed metadata into the story view');
+    assert(storySrc.includes('data-feed-path="${esc(feedPath)}"'), 'related-story markup uses the retained feed path');
+});
+
+check('news.html advertises sports news and provides filter chips for each supported sport', () => {
+    const html = readText('../news.html');
+    assert(html.includes('<title>Sports News - Latest Stories &amp; Headlines | ScoreHub</title>'), 'news page title should be cross-sport');
+    for (const filter of ['all', 'sport:football', 'sport:nfl', 'sport:basketball', 'sport:tennis',
+        'sport:baseball', 'sport:icehockey', 'sport:f1']) {
+        assert(html.includes(`data-filter="${filter}"`), `news page is missing the ${filter} chip`);
+    }
+    assert(html.includes('data-filter="league:EPL"') && html.includes('data-filter="league:UCL"'),
+        'football league filters are retained');
+    const i18n = readText('../i18n.js');
+    assert(i18n.includes('"news.hubtitle": "Sports News"'), 'English news title string is updated');
+    assert(i18n.includes('"news.hubtitle": "Habari za Michezo"'), 'Swahili news title string is updated');
+});
+
 check('index.html carries the sport hub (results + fixtures columns) above the highlights strip', () => {
     const html = readText('../index.html');
     for (const id of ['sport-hub', 'sport-hub-results', 'sport-hub-upcoming', 'home-news-title']) {
@@ -1985,9 +2178,10 @@ check('the homepage and hub share one feed module, loaded before both app script
 
 /* ------------------------------------------------------------------ report */
 
-function report() {
+async function report() {
+    await Promise.all(pendingChecks);
     console.log(results.join('\n'));
     console.log(failures ? `\n${failures} check(s) failed` : `\nall ${results.length} checks passed`);
     process.exit(failures ? 1 : 0);
 }
-report();
+await report();
