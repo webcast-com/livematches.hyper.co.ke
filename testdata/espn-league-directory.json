@@ -1,16 +1,26 @@
 {
- "at": "2026-12-03T00:32:57.709Z",
+ "at": "2026-12-07T17:25:06.619Z",
  "directory": {
   "rugby": [
    {
-    "id": "8005",
-    "slug": "270559",
-    "abbreviation": "TOP14",
-    "name": "French Top 14",
+    "id": "8329",
+    "slug": "271937",
+    "abbreviation": "European Rugby Champions Cup",
+    "name": "European Rugby Champions Cup",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 14,
-    "espnName": "French Top 14"
+    "events": 12,
+    "espnName": "European Rugby Champions Cup"
+   },
+   {
+    "id": "8010",
+    "slug": "272073",
+    "abbreviation": "European Rugby Challenge Cup",
+    "name": "European Rugby Challenge Cup",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 9,
+    "espnName": "European Rugby Challenge Cup"
    },
    {
     "id": "8331",
@@ -23,14 +33,14 @@
     "espnName": "United Rugby Championship"
    },
    {
-    "id": "24400",
-    "slug": "17567",
-    "abbreviation": "Nations Championship",
-    "name": "Nations Championship",
+    "id": "8005",
+    "slug": "270559",
+    "abbreviation": "TOP14",
+    "name": "French Top 14",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 6,
-    "espnName": "Nations Championship"
+    "events": 7,
+    "espnName": "French Top 14"
    },
    {
     "id": "8007",
@@ -83,26 +93,6 @@
     "espnName": "Currie Cup"
    },
    {
-    "id": "8010",
-    "slug": "272073",
-    "abbreviation": "European Rugby Challenge Cup",
-    "name": "European Rugby Challenge Cup",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 0,
-    "espnName": "European Rugby Challenge Cup"
-   },
-   {
-    "id": "8329",
-    "slug": "271937",
-    "abbreviation": "European Rugby Champions Cup",
-    "name": "European Rugby Champions Cup",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 0,
-    "espnName": "European Rugby Champions Cup"
-   },
-   {
     "id": "10659",
     "slug": "289234",
     "abbreviation": "International Test Match",
@@ -131,6 +121,16 @@
     "scoreboardOk": true,
     "events": 0,
     "espnName": "Mitre 10 Cup"
+   },
+   {
+    "id": "24400",
+    "slug": "17567",
+    "abbreviation": "Nations Championship",
+    "name": "Nations Championship",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 0,
+    "espnName": "Nations Championship"
    },
    {
     "id": "10743",
