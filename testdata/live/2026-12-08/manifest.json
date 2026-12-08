@@ -1,5 +1,5 @@
 {
- "collectedAt": "2026-12-08T15:05:20.942Z",
+ "collectedAt": "2026-12-08T22:20:16.069Z",
  "leagues": [
   {
    "sport": "baseball",
@@ -339,7 +339,7 @@
    "league": "college-softball",
    "ok": true,
    "name": "NCAA Softball",
-   "season": 2026
+   "season": 2027
   },
   {
    "sport": "baseball",
@@ -367,7 +367,7 @@
    "league": "college-baseball",
    "ok": true,
    "name": "NCAA Baseball",
-   "season": 2026
+   "season": 2027
   },
   {
    "sport": "hockey",
@@ -583,7 +583,7 @@
   }
  ],
  "totals": {
-  "bytes": 5475600,
+  "bytes": 5476308,
   "files": 137
  }
 }
