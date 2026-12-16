@@ -1,5 +1,5 @@
 {
- "collectedAt": "2026-12-16T00:00:38.967Z",
+ "collectedAt": "2026-12-16T15:02:37.808Z",
  "leagues": [
   {
    "sport": "baseball",
@@ -583,7 +583,7 @@
   }
  ],
  "totals": {
-  "bytes": 5388536,
+  "bytes": 5395774,
   "files": 135
  }
 }
