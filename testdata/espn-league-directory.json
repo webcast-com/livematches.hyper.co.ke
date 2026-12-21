@@ -1,26 +1,16 @@
 {
- "at": "2026-12-14T23:08:01.637Z",
+ "at": "2026-12-21T13:25:07.323Z",
  "directory": {
   "rugby": [
    {
-    "id": "8329",
-    "slug": "271937",
-    "abbreviation": "European Rugby Champions Cup",
-    "name": "European Rugby Champions Cup",
+    "id": "8005",
+    "slug": "270559",
+    "abbreviation": "TOP14",
+    "name": "French Top 14",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 12,
-    "espnName": "European Rugby Champions Cup"
-   },
-   {
-    "id": "8010",
-    "slug": "272073",
-    "abbreviation": "European Rugby Challenge Cup",
-    "name": "European Rugby Challenge Cup",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 9,
-    "espnName": "European Rugby Challenge Cup"
+    "events": 14,
+    "espnName": "French Top 14"
    },
    {
     "id": "8331",
@@ -29,18 +19,8 @@
     "name": "United Rugby Championship",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 8,
+    "events": 14,
     "espnName": "United Rugby Championship"
-   },
-   {
-    "id": "8005",
-    "slug": "270559",
-    "abbreviation": "TOP14",
-    "name": "French Top 14",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 7,
-    "espnName": "French Top 14"
    },
    {
     "id": "8007",
@@ -49,7 +29,7 @@
     "name": "Prem Rugby",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 5,
+    "events": 9,
     "espnName": "Gallagher Prem"
    },
    {
@@ -91,6 +71,26 @@
     "scoreboardOk": true,
     "events": 0,
     "espnName": "Currie Cup"
+   },
+   {
+    "id": "8010",
+    "slug": "272073",
+    "abbreviation": "European Rugby Challenge Cup",
+    "name": "European Rugby Challenge Cup",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 0,
+    "espnName": "European Rugby Challenge Cup"
+   },
+   {
+    "id": "8329",
+    "slug": "271937",
+    "abbreviation": "European Rugby Champions Cup",
+    "name": "European Rugby Champions Cup",
+    "isTournament": true,
+    "scoreboardOk": true,
+    "events": 0,
+    "espnName": "European Rugby Champions Cup"
    },
    {
     "id": "10659",
