@@ -1,5 +1,5 @@
 {
- "at": "2026-12-21T13:25:07.323Z",
+ "at": "2026-12-28T14:42:32.183Z",
  "directory": {
   "rugby": [
    {
@@ -9,7 +9,7 @@
     "name": "French Top 14",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 14,
+    "events": 15,
     "espnName": "French Top 14"
    },
    {
@@ -29,7 +29,7 @@
     "name": "Prem Rugby",
     "isTournament": true,
     "scoreboardOk": true,
-    "events": 9,
+    "events": 10,
     "espnName": "Gallagher Prem"
    },
    {
@@ -121,16 +121,6 @@
     "scoreboardOk": true,
     "events": 0,
     "espnName": "Mitre 10 Cup"
-   },
-   {
-    "id": "24400",
-    "slug": "17567",
-    "abbreviation": "Nations Championship",
-    "name": "Nations Championship",
-    "isTournament": true,
-    "scoreboardOk": true,
-    "events": 0,
-    "espnName": "Nations Championship"
    },
    {
     "id": "10743",
